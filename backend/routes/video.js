@@ -980,7 +980,14 @@ router.get("/download/:id/thumbnail", async (req, res) => {
       return res.status(404).json({ error: "Thumbnail image not found in storage directory." });
     }
 
-    const mime = filePath.endsWith(".jpg") || filePath.endsWith(".jpeg") ? "image/jpeg" : "image/png";
+    const headerBuf = Buffer.alloc(4);
+    try {
+      const fd = fs.openSync(filePath, "r");
+      fs.readSync(fd, headerBuf, 0, 4, 0);
+      fs.closeSync(fd);
+    } catch (_) {}
+    const isJpegBytes = headerBuf[0] === 0xff && headerBuf[1] === 0xd8;
+    const mime = isJpegBytes || filePath.endsWith(".jpg") || filePath.endsWith(".jpeg") ? "image/jpeg" : "image/png";
     res.setHeader("Content-Type", mime);
     res.sendFile(filePath);
   } catch (err) {

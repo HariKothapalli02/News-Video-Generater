@@ -514,14 +514,14 @@ def create_youtube_thumbnail(
     draw.rectangle([(0, THUMB_HEIGHT - 10), (int(THUMB_WIDTH * 0.6), THUMB_HEIGHT)], fill=(220, 38, 38, 255))
     draw.rectangle([(int(THUMB_WIDTH * 0.6), THUMB_HEIGHT - 10), (THUMB_WIDTH, THUMB_HEIGHT)], fill=(234, 179, 8, 255))
 
-    # Convert to RGB and save
+    # Convert to RGB and save as valid PNG
     final_img = base_image.convert("RGB")
     final_img.save(output_path, "PNG", optimize=True)
 
-    # YouTube strict limit: maximum 2MB thumbnail size
-    if os.path.exists(output_path) and os.path.getsize(output_path) > 2000000:
-        print("[Thumbnail] File size exceeds 2MB YouTube limit. Compressing to high-quality JPEG/PNG...")
-        final_img.save(output_path, "JPEG", quality=92, optimize=True)
+    # YouTube strict limit: maximum 2MB thumbnail size (keep strictly valid PNG format)
+    if os.path.exists(output_path) and os.path.getsize(output_path) > 1900000:
+        print("[Thumbnail] PNG size exceeds 1.9MB YouTube limit. Quantizing to compact 256-color PNG...")
+        final_img.quantize(colors=256, method=Image.Quantize.FASTOCTREE).save(output_path, "PNG", optimize=True)
 
     print(f"[Thumbnail] Professional high-CTR YouTube thumbnail created: {output_path} ({os.path.getsize(output_path) / 1024:.1f} KB)")
     return output_path

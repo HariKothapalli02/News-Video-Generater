@@ -224,7 +224,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "=https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId={{ $(\"8. Upload to YouTube\").first().json.uploadId || $(\"8. Upload to YouTube\").first().json.id || $(\"8. Upload to YouTube\").first().json.videoId || $(\"8. Upload to YouTube\").first().json?.snippet?.resourceId?.videoId }}",
+        "url": "=https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId={{ $(\"8. Upload to YouTube\").first().json.uploadId || $(\"8. Upload to YouTube\").first().json.id || $(\"8. Upload to YouTube\").first().json.videoId || $(\"8. Upload to YouTube\").first().json?.snippet?.resourceId?.videoId }}&uploadType=media",
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "youTubeOAuth2Api",
         "sendHeaders": true,
@@ -232,12 +232,13 @@
           "parameters": [
             {
               "name": "Content-Type",
-              "value": "image/png"
+              "value": "={{ $binary.data?.mimeType || \"image/png\" }}"
             }
           ]
         },
-        "sendBinaryData": true,
-        "binaryPropertyName": "data",
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data",
         "options": {
           "timeout": 60000
         }
