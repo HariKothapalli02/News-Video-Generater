@@ -148,59 +148,61 @@ def parse_facts_from_script(script_text):
 def detect_fact_timestamps(facts, audio_words, total_duration, intro_offset=0.0):
     """
     Calculates exact start and end timestamps in seconds for each fact within the final video.
-    Uses proportional word-count estimation combined with constrained audio search to ensure
-    each short is between 28s and 58s with natural, non-bleeding boundaries.
+    Uses monotonic Whisper word-timestamp alignment + strict non-crossing boundaries so each
+    short cuts ONLY the exact time frame of that single fact and NEVER bleeds into the next fact.
     """
     if not facts:
         return []
 
     count = len(facts)
-    usable_duration = max(20.0, total_duration - intro_offset)
+    usable_duration = max(10.0, total_duration - intro_offset)
 
-    # 1. Calculate proportional distribution based on script text length
-    word_counts = []
+    # 1. Calculate proportional distribution based on exact character/word count (no artificial clamping)
+    # Account for ~3% header before Fact 1 and ~7% outro after the last fact
+    char_counts = []
     for f in facts:
-        w_cnt = len(f.get("title", "").split()) + len(f.get("description", "").split())
-        word_counts.append(max(5, w_cnt))
-    total_words = sum(word_counts)
-    outro_word_est = max(10, int(total_words * 0.08))
-    effective_total_words = total_words + outro_word_est
+        c_cnt = len(f.get("title", "").strip()) + len(f.get("description", "").strip()) + 8
+        char_counts.append(max(20, c_cnt))
+    total_chars = sum(char_counts)
+    header_chars = max(25, int(total_chars * 0.03))
+    outro_chars = max(40, int(total_chars * 0.07))
+    effective_total_chars = header_chars + total_chars + outro_chars
 
     proportional_starts = [0.0] * count
-    proportional_ends = [0.0] * count
-    accumulated_dur = 0.0
+    accumulated_dur = (header_chars / effective_total_chars) * usable_duration
 
     for idx in range(count):
-        fact_dur = (word_counts[idx] / effective_total_words) * usable_duration
-        # Constrain each fact duration reasonably
-        fact_dur = max(25.0, min(55.0, fact_dur))
         proportional_starts[idx] = accumulated_dur
-        proportional_ends[idx] = min(usable_duration, accumulated_dur + fact_dur)
+        fact_dur = (char_counts[idx] / effective_total_chars) * usable_duration
         accumulated_dur += fact_dur
 
     fact_starts = list(proportional_starts)
     fact_start_indices = [None] * count
 
-    # 2. Refine timestamps using Whisper word timestamps within a safe, bounded window
+    # 2. Refine timestamps monotonically using Whisper word timestamps
     if audio_words and len(audio_words) > 5:
         words_list = audio_words
         w_len = len(words_list)
+        search_from_idx = 0
 
         for idx, fact in enumerate(facts):
             f_idx = fact["factIndex"]
             valid_nums = set(NUMBER_WORDS.get(f_idx, [str(f_idx)]))
-            target_words = [clean_token(w) for w in fact["title"].split() if len(clean_token(w)) > 2][:5]
+            # Combine title words + first few description words for stronger matching
+            combined_text = f"{fact.get('title', '')} {fact.get('description', '')[:120]}"
+            target_words = [clean_token(w) for w in combined_text.split() if len(clean_token(w)) > 2][:8]
 
             exp_start = proportional_starts[idx]
-            # Search within a safe +/- 12s window around expected start time
-            win_min = max(0.0, exp_start - 12.0)
-            win_max = min(usable_duration, exp_start + 14.0)
+            # Search within a bounded window around expected start time, strictly after previous fact
+            prev_floor = (fact_starts[idx - 1] + 4.0) if idx > 0 else 0.0
+            win_min = max(prev_floor, exp_start - 15.0)
+            win_max = min(usable_duration, exp_start + 15.0)
 
             matched_time = None
             matched_idx = None
 
-            # Priority 1: Spoken marker e.g. "Fact 2", "Story 2", "వార్త 2" in window
-            for i in range(w_len - 1):
+            # Priority 1: Spoken marker e.g. "Fact 2", "Story 2", "వార్త 2"
+            for i in range(search_from_idx, w_len - 1):
                 w_start = words_list[i]["start"]
                 if w_start < win_min:
                     continue
@@ -215,25 +217,28 @@ def detect_fact_timestamps(facts, audio_words, total_duration, intro_offset=0.0)
                     matched_idx = i
                     break
 
-            # Priority 2: Title words cluster match in window
+            # Priority 2: Title/opening words cluster match
             if matched_time is None and target_words:
                 target_set = set(target_words)
-                for i in range(w_len - 2):
+                best_score = 0
+                for i in range(search_from_idx, w_len - 2):
                     w_start = words_list[i]["start"]
                     if w_start < win_min:
                         continue
                     if w_start > win_max:
                         break
-                    window_tokens = [clean_token(words_list[i + k]["word"]) for k in range(min(6, w_len - i))]
+                    window_tokens = [clean_token(words_list[i + k]["word"]) for k in range(min(7, w_len - i))]
                     matches = sum(1 for tw in target_set if tw in window_tokens)
-                    if matches >= 2:
+                    if matches >= 2 and matches > best_score:
+                        best_score = matches
                         matched_time = w_start
                         matched_idx = i
-                        break
+                        if matches >= 3:
+                            break
 
-            # Priority 3: Standalone number token in window
+            # Priority 3: Standalone number token preceded by a pause
             if matched_time is None:
-                for i in range(w_len):
+                for i in range(search_from_idx, w_len):
                     w_start = words_list[i]["start"]
                     if w_start < win_min:
                         continue
@@ -242,7 +247,7 @@ def detect_fact_timestamps(facts, audio_words, total_duration, intro_offset=0.0)
                     w = clean_token(words_list[i]["word"])
                     if w in valid_nums:
                         prev_end = words_list[i - 1]["end"] if i > 0 else 0
-                        if words_list[i]["start"] - prev_end >= 0.35:
+                        if words_list[i]["start"] - prev_end >= 0.25:
                             matched_time = w_start
                             matched_idx = i
                             break
@@ -250,32 +255,44 @@ def detect_fact_timestamps(facts, audio_words, total_duration, intro_offset=0.0)
             if matched_time is not None:
                 fact_starts[idx] = matched_time
                 fact_start_indices[idx] = matched_idx
+                search_from_idx = matched_idx + 3
+            else:
+                fact_starts[idx] = max(prev_floor, exp_start)
 
-    # Ensure strictly increasing start times with at least 25s spacing
+    # 3. Guarantee strictly increasing start times (never force 25s if fact is shorter!)
     for idx in range(1, count):
-        if fact_starts[idx] <= fact_starts[idx - 1] + 20.0:
-            fact_starts[idx] = fact_starts[idx - 1] + 25.0
+        if fact_starts[idx] <= fact_starts[idx - 1] + 3.0:
+            fact_starts[idx] = min(usable_duration - 2.0, fact_starts[idx - 1] + 5.0)
 
-    # Build final segments with intro_offset and non-overlapping clean boundaries
+    # 4. Build final segments with exact non-crossing end boundaries
     segments = []
     for idx in range(count):
         start_audio = fact_starts[idx]
         if idx < count - 1:
             next_start = fact_starts[idx + 1]
-            end_audio = next_start - 0.5
+            # Strictly end BEFORE the next fact starts (snap to last word ending before next_start)
+            hard_ceiling = max(start_audio + 2.0, next_start - 0.15)
+            end_audio = hard_ceiling
+            if audio_words:
+                last_word_end = None
+                for w in audio_words:
+                    if w["start"] >= start_audio and w["end"] <= next_start - 0.12:
+                        last_word_end = w["end"]
+                    elif w["start"] >= next_start - 0.12:
+                        break
+                if last_word_end is not None and last_word_end > start_audio + 2.0:
+                    end_audio = min(hard_ceiling, last_word_end + 0.08)
         else:
-            end_audio = min(usable_duration, start_audio + 45.0)
+            # Last fact: stop before Outro or end of usable audio
+            end_audio = max(start_audio + 2.0, usable_duration - 0.2)
 
-        # Enforce Short duration limits: strictly between 28.0s and 58.0s
-        dur = end_audio - start_audio
-        if dur > 58.0:
-            end_audio = start_audio + 58.0
-        elif dur < 25.0:
-            end_audio = min(usable_duration, start_audio + 30.0)
+        # YouTube Shorts must be strictly under 60s (cap at 58.5s), NEVER extend past next fact!
+        if end_audio - start_audio > 58.5:
+            end_audio = start_audio + 58.5
 
         v_start = round(intro_offset + start_audio, 2)
         v_end = round(min(total_duration, intro_offset + end_audio), 2)
-        final_dur = round(max(5.0, v_end - v_start), 2)
+        final_dur = round(max(2.0, v_end - v_start), 2)
 
         segments.append({
             "factIndex": facts[idx]["factIndex"],
@@ -292,10 +309,10 @@ def detect_fact_timestamps(facts, audio_words, total_duration, intro_offset=0.0)
 
 def create_vertical_short(ffmpeg_exe, video_source_path, output_short_path, output_thumb_path, start_time, end_time, is_already_vertical=False):
     """
-    Slices the specified time range and outputs 9:16 vertical video.
-    Uses frame-accurate -ss and -to to guarantee exact start and end cuts.
+    Slices the exact specified time range and outputs 9:16 vertical video.
+    Uses frame-accurate -ss + -t duration to guarantee exact cuts that never cross boundaries.
     """
-    duration = max(3.0, end_time - start_time)
+    duration = round(max(2.0, end_time - start_time), 3)
     output_short_path = os.path.abspath(output_short_path)
     output_thumb_path = os.path.abspath(output_thumb_path)
     os.makedirs(os.path.dirname(output_short_path), exist_ok=True)
@@ -305,10 +322,9 @@ def create_vertical_short(ffmpeg_exe, video_source_path, output_short_path, outp
         cmd = [
             ffmpeg_exe,
             "-y",
-            "-accurate_seek",
             "-ss", str(start_time),
-            "-to", str(end_time),
             "-i", os.path.abspath(video_source_path),
+            "-t", str(duration),
             "-avoid_negative_ts", "make_zero",
             "-c:v", "libx264",
             "-preset", "veryfast",
@@ -323,10 +339,9 @@ def create_vertical_short(ffmpeg_exe, video_source_path, output_short_path, outp
         cmd = [
             ffmpeg_exe,
             "-y",
-            "-accurate_seek",
             "-ss", str(start_time),
-            "-to", str(end_time),
             "-i", os.path.abspath(video_source_path),
+            "-t", str(duration),
             "-avoid_negative_ts", "make_zero",
             "-vf", vf_filter,
             "-c:v", "libx264",

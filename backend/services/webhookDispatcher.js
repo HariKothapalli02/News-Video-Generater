@@ -177,6 +177,10 @@ async function dispatchShortToWebhook({ video, short, shortIdx }) {
   const baseUrl = process.env.APP_URL || "https://ytvideo.harikothapalli.space";
   const callbackToken = createCallbackToken(video?._id);
 
+  const lang = (video.language || "english").toLowerCase();
+  const languageCode = lang === "telugu" ? "te" : (lang === "hindi" ? "hi" : "en");
+  const isTelugu = lang === "telugu";
+
   const meta = short.youtubeMetadata || {};
   const factTitle = short.factTitle || short.title || `News Short #${shortIdx}`;
   let rawTitle = meta.title || `${factTitle} 🚨 #Shorts`;
@@ -187,25 +191,35 @@ async function dispatchShortToWebhook({ video, short, shortIdx }) {
 
   let uploadDescription = meta.description || short.scriptText || factTitle;
   if (video.youtubeUrl && !uploadDescription.includes("youtube.com")) {
-    uploadDescription += `\n\n📺 Full Video & Breakdown: ${video.youtubeUrl}`;
+    uploadDescription += isTelugu
+      ? `\n\n📺 పూర్తి వీడియో చూడండి: ${video.youtubeUrl}`
+      : `\n\n📺 Watch the Full Breakdown: ${video.youtubeUrl}`;
   }
   if (!uploadDescription.includes("Subscribe")) {
-    uploadDescription += `\n\n🔔 Subscribe to ByteWire AI News for daily breaking reports!`;
+    uploadDescription += isTelugu
+      ? `\n\n🔔 తాజా వార్తల కోసం ByteWire AI News ని Subscribe చేసుకోండి!`
+      : `\n\n🔔 Subscribe to ByteWire AI News for daily breaking reports!`;
   }
-  if (!uploadDescription.includes("#shorts")) {
-    uploadDescription += `\n\n#shorts #youtubeshorts #trending #viral #news #breakingnews #bytewire`;
+  if (!uploadDescription.toLowerCase().includes("#shorts")) {
+    uploadDescription += isTelugu
+      ? `\n\n#shorts #youtubeshorts #ytshorts #telugushorts #telugunews #breakingnews #trending #viral #bytewire`
+      : `\n\n#shorts #youtubeshorts #ytshorts #trending #viral #news #breakingnews #worldnews #bytewire`;
   }
   uploadDescription = uploadDescription.substring(0, 5000);
 
+  const defaultShortTags = isTelugu
+    ? ["shorts", "youtubeshorts", "ytshorts", "telugu shorts", "telugu news", "breaking news", "trending", "viral", "today news", "bytewire"]
+    : ["shorts", "youtubeshorts", "ytshorts", "trending", "viral", "news", "breaking news", "world news", "bytewire"];
   const uploadTags = (meta.tags && meta.tags.length > 0)
-    ? meta.tags.slice(0, 20)
-    : ["shorts", "youtubeshorts", "trending", "viral", "news", "breaking news", "bytewire"];
+    ? meta.tags.slice(0, 25)
+    : defaultShortTags;
 
   const payload = {
     action: "post_reel",
     event: "upload_single_short",
     videoId: video._id.toString(),
-    language: video.language || "english",
+    language: lang,
+    languageCode: languageCode,
     appUrl: baseUrl,
     shortIndex: shortIdx,
     factIndex: shortIdx,
@@ -245,24 +259,37 @@ async function dispatchFullVideoToWebhook(video) {
   const webhookUrl = process.env.N8N_WEBHOOK_URL;
   const baseUrl = process.env.APP_URL || "https://ytvideo.harikothapalli.space";
   const callbackToken = createCallbackToken(video?._id);
+  const lang = (video.language || "english").toLowerCase();
+  const languageCode = lang === "telugu" ? "te" : (lang === "hindi" ? "hi" : "en");
+  const isTelugu = lang === "telugu";
 
   const meta = video.youtubeMetadata || {};
   const uploadTitle = (meta.title || video.title || "Top 10 Breaking News Stories Today").substring(0, 100);
-  let uploadDescription = meta.description || `Top 10 ${video.subject} news stories today. Watch for full verified analysis and breaking updates.\n\n🔔 Subscribe to ByteWire AI News for daily reports!\n\n#news #breakingnews #trending #viral #technews #bytewire`;
-  if (!uploadDescription.includes("#news")) {
-    uploadDescription += "\n\n#news #breakingnews #trending #viral #bytewire";
+  let uploadDescription = meta.description || (
+    isTelugu
+      ? `ఈరోజు టాప్ 10 ముఖ్యమైన ${video.subject} వార్తలు. పూర్తి వివరాల కోసం వీడియో చివరి వరకు చూడండి.\n\n🔔 ByteWire AI News ని Subscribe చేసుకోండి!\n\n#telugunews #telugubreakingnews #todaynews #apnews #tsnews #breakingnews #trending #viral #top10news #bytewire`
+      : `Top 10 ${video.subject} news stories today. Watch for full verified analysis and breaking updates.\n\n🔔 Subscribe to ByteWire AI News for daily reports!\n\n#news #breakingnews #trending #viral #worldnews #technews #top10 #dailynews #bytewire`
+  );
+  if (!uploadDescription.toLowerCase().includes("#breakingnews")) {
+    uploadDescription += isTelugu
+      ? "\n\n#telugunews #telugubreakingnews #todaynews #breakingnews #trending #viral #top10news #bytewire"
+      : "\n\n#news #breakingnews #trending #viral #worldnews #top10 #bytewire";
   }
   uploadDescription = uploadDescription.substring(0, 5000);
 
+  const defaultFullTags = isTelugu
+    ? ["telugu news", "telugu breaking news", "today telugu news", "ap news", "ts news", "top 10 news", "breaking news", "trending", "bytewire"]
+    : ["news", "breaking news", "world news", "trending", "top 10", "daily news", "current affairs", "bytewire"];
   const uploadTags = (meta.tags && meta.tags.length > 0)
-    ? meta.tags.slice(0, 25)
-    : ["news", "breaking news", "trending", "top 10", "daily news", "bytewire"];
+    ? meta.tags.slice(0, 30)
+    : defaultFullTags;
 
   const payload = {
     action: "post_full_video",
     event: "upload_full_video",
     videoId: video._id.toString(),
-    language: video.language || "english",
+    language: lang,
+    languageCode: languageCode,
     appUrl: baseUrl,
     token: callbackToken,
     callbackToken: callbackToken,

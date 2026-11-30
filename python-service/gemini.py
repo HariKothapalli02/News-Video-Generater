@@ -492,11 +492,17 @@ def generate_video_metadata(subject, script_text, facts, language="english"):
         clean_title = f.get('title', '').replace('*', '').strip()
         chapters_text.append(f"{time_str} - {clean_title}")
     chapters_formatted = "\n".join(chapters_text) if chapters_text else "00:00 - Breaking Intro\n... Top Stories"
-    clean_subject_tag = re.sub(r"[^a-zA-Z0-9]", "", subject)
+    clean_subject_tag = re.sub(r"[^a-zA-Z0-9]", "", subject).lower() or "news"
+    is_telugu = str(language).lower() == "telugu"
+    lang_hashtags = (
+        "#telugunews #telugubreakingnews #todaynews #apnews #tsnews #breakingnews #trending #viral #top10news #bytewire"
+        if is_telugu
+        else f"#news #breakingnews #trending #viral #{clean_subject_tag} #worldnews #top10 #dailynews #currentaffairs #bytewire"
+    )
 
     prompt = f"""
 You are an elite YouTube news creator, viral media strategist, and CTR optimization expert.
-Create the ultimate high-CTR, high-retention YouTube metadata for this breaking news video.
+Create the ultimate high-CTR, high-retention YouTube metadata designed to maximize clicks, watch time, and search discovery.
 
 Topic Focus: {subject}
 Language: {language}
@@ -511,20 +517,21 @@ Script Excerpt:
 STRATEGY & CTR RULES:
 1. Primary Title:
    - Must be UNDER 75 characters so it is never truncated on mobile screens.
-   - If Language is Telugu, write the Title strictly in TELUGU SCRIPT (తెలుగు లిపి).
-   - Use proven YouTube news formulas (e.g., "సంచలనం: ఈరోజు టాప్ 10 తాజా వార్తలు", "బిగ్ బ్రేకింగ్: నేటి ముఖ్య సమాచారం").
+   - If Language is Telugu, write the Title strictly in TELUGU SCRIPT (తెలుగు లిపి) with high-urgency power words (e.g., "సంచలనం: ఈరోజు టాప్ 10 తాజా వార్తలు | Big Breaking Telugu News", "బిగ్ బ్రేకింగ్: నేటి 10 ముఖ్య వార్తలు 🚨").
+   - If Language is English, use high-CTR viral news hooks (e.g., "BREAKING: Top 10 Biggest News Stories Shocking the World Today! 🚨").
    - Arouse intense curiosity and urgency without false clickbait.
 2. Alternative Titles (3 options):
-   - In {language} script.
+   - In {language} script, each under 75 chars.
 3. Thumbnail Hook:
    - 2 to 4 words in {language} (e.g., in Telugu: "సంచలన వార్త!", "బిగ్ బ్రేకింగ్!", "షాకింగ్ నిజాలు!").
-4. Description:
-   - Hook in {language} summarizing the top stories.
-   - Chapters: EXACT formatted timestamps list ({chapters_formatted}).
-   - Engagement & Channel CTA in {language}.
-   - Hashtags: 5-8 trending viral hashtags (#news #breakingnews #trending #viral #{clean_subject_tag} #telugunews #bytewire).
+4. Description (MUST be cleanly structured for high retention & SEO):
+   - Paragraph 1: Compelling 2-line hook in {language} teasing the biggest stories in this video.
+   - Section 2: "📌 CHAPTERS / TIMESTAMPS:" followed by the EXACT formatted timestamps list:
+{chapters_formatted}
+   - Section 3: Engagement & Subscribe CTA in {language} asking viewers which story surprised them most.
+   - Section 4: Include ALL these high-reach hashtags at the bottom: {lang_hashtags}
 5. Tags:
-   - 18 to 22 highly searched, relevant YouTube tags (mix of Telugu and English keywords: telugu news, breaking news, ntv, tv9, bytewire, etc.).
+   - 20 to 25 highly searched, relevant YouTube tags (mix of {language} and English keywords: breaking news, today news, top 10 news, trending news, bytewire, etc.).
 
 Return ONLY a valid JSON object in this exact format:
 {{
@@ -581,11 +588,22 @@ def generate_shorts_metadata(facts, subject, language="english"):
         facts_summary.append(f"Fact #{f.get('factIndex', 1)}: {f.get('title', '')} - {f.get('description', '')[:180]}")
     facts_text = "\n".join(facts_summary)
 
-    clean_subject_tag = re.sub(r"[^a-zA-Z0-9]", "", subject)
+    clean_subject_tag = re.sub(r"[^a-zA-Z0-9]", "", subject).lower() or "news"
+    is_telugu = str(language).lower() == "telugu"
+    shorts_hashtags = (
+        "#shorts #youtubeshorts #ytshorts #telugushorts #telugunews #breakingnews #trending #viral #todaynews #bytewire"
+        if is_telugu
+        else f"#shorts #youtubeshorts #ytshorts #trending #viral #breakingnews #news #{clean_subject_tag} #worldnews #bytewire"
+    )
+    cta_line = (
+        "📺 పూర్తి 10 వార్తల వీడియో మన ఛానెల్‌లో చూడండి! 🔔 Subscribe చేసుకోండి!"
+        if is_telugu
+        else "📺 Watch the full 10-story breakdown on our channel! 🔔 Subscribe for daily breaking updates!"
+    )
 
     prompt = f"""
-You are a top-tier YouTube Shorts & viral TikTok strategist.
-For each of the following {len(facts)} news facts, generate viral, high-retention YouTube Shorts metadata.
+You are a top-tier YouTube Shorts & viral growth strategist.
+For each of the following {len(facts)} news facts, generate viral, high-CTR, high-retention YouTube Shorts metadata designed to maximize views, comments, and shares.
 
 Subject: {subject}
 Language: {language}
@@ -595,25 +613,25 @@ FACTS:
 
 Requirements for each Short:
 1. Title:
-   - Extremely punchy, curiosity-inducing hook under 55 characters.
+   - Ultra-punchy, curiosity-inducing hook under 60 characters (never cut off on Shorts feed).
    - If Language is Telugu, write the Title strictly in TELUGU SCRIPT (తెలుగు లిపి).
    - Include 1-2 relevant emojis (🚨, 🤯, 😱, ⚡, ⚠️).
    - MUST end with "#Shorts" (e.g. in Telugu: "ఇది నిజంగానే జరిగిందా?! 😱 #Shorts", "సంచలన నిజం బయటపడింది! 🚨 #Shorts").
 2. Description:
-   - 1 punchy sentence in {language} summarizing the shocking development.
-   - Engagement question to trigger comment arguments/debate (e.g. "మీ అభిప్రాయం ఏంటి? కామెంట్ చేయండి! 👇").
-   - Call to action: "📺 పూర్తి 10 వార్తల వీడియో మన ఛానెల్‌లో చూడండి!"
-   - Viral hashtags: #shorts #youtubeshorts #trending #viral #breakingnews #{clean_subject_tag} #telugunews #bytewire
+   - 1-2 punchy sentences in {language} summarizing the shocking development.
+   - Strong engagement question in {language} to trigger comments/debate (e.g. in Telugu: "మీ అభిప్రాయం ఏంటి? కింద కామెంట్ చేయండి! 👇").
+   - Call to action: "{cta_line}"
+   - Include ALL these viral hashtags at the bottom: {shorts_hashtags}
 3. Tags:
-   - 10 to 14 high-volume shorts tags (shorts, youtubeshorts, viral, trending, telugu news, breaking news, etc.).
+   - 14 to 18 high-volume shorts tags (shorts, youtubeshorts, ytshorts, viral, trending, breaking news, {language} news, etc.).
 
 Return ONLY a valid JSON array of {len(facts)} objects:
 [
   {{
     "fact_index": 1,
     "title": "Shocking Development Revealed! 🚨 #Shorts",
-    "description": "This is changing everything. What are your thoughts on this? Drop a comment below! 👇\\n\\n📺 Watch full breakdown on our channel!\\n\\n#shorts #youtubeshorts #trending #viral #breakingnews #bytewire",
-    "tags": ["shorts", "youtubeshorts", "trending", "viral", "news", "breaking news", "bytewire"]
+    "description": "This is changing everything. What are your thoughts on this? Drop a comment below! 👇\\n\\n{cta_line}\\n\\n{shorts_hashtags}",
+    "tags": ["shorts", "youtubeshorts", "ytshorts", "trending", "viral", "news", "breaking news", "bytewire"]
   }}
 ]
 Do not wrap in markdown or explanation. Return JSON only.
@@ -633,12 +651,16 @@ Do not wrap in markdown or explanation. Return JSON only.
     for f in facts:
         idx = f.get("factIndex", 1)
         t = f.get("title", f"Fact {idx}").replace("*", "").strip()
-        clean_tag = re.sub(r"[^a-zA-Z0-9]", "", subject)
+        question_line = (
+            "మీ అభిప్రాయం ఏంటి? కామెంట్ చేయండి! 👇"
+            if is_telugu
+            else "What do you think about this? Drop your thoughts below! 👇"
+        )
         fallbacks.append({
             "fact_index": idx,
-            "title": f"{t[:42]} 🚨 #Shorts",
-            "description": f"{f.get('description', '')[:140]}\n\nWhat do you think about this? Let us know below! 👇\n\n📺 Watch the full breakdown on our channel!\n\n#shorts #youtubeshorts #trending #viral #news #{clean_tag} #bytewire",
-            "tags": ["shorts", "youtubeshorts", "trending", "viral", "news", "breaking news", subject, f"story {idx}"]
+            "title": f"{t[:48]} 🚨 #Shorts",
+            "description": f"{f.get('description', '')[:160]}\n\n{question_line}\n\n{cta_line}\n\n{shorts_hashtags}",
+            "tags": ["shorts", "youtubeshorts", "ytshorts", "trending", "viral", "news", "breaking news", subject, "bytewire", f"story {idx}"]
         })
     return fallbacks
 
