@@ -12,64 +12,65 @@
       "name": "Webhook Trigger (ByteWire Push)",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [240, 300],
+      "position": [
+        240,
+        300
+      ],
       "notes": "Triggered exclusively by ByteWire backend webhook POST requests."
     },
     {
       "parameters": {
-        "method": "POST",
-        "url": "https://ytvideo.harikothapalli.space/api/login",
-        "sendBody": true,
-        "bodyParameters": {
+        "method": "GET",
+        "url": "={{ ($json.body?.appUrl || $json.appUrl || \"https://ytvideo.harikothapalli.space\") + \"/api/history\" }}",
+        "sendHeaders": true,
+        "headerParameters": {
           "parameters": [
             {
-              "name": "username",
-              "value": "admin"
-            },
-            {
-              "name": "password",
-              "value": "admin123"
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.body?.token || $json.token || $json.body?.callbackToken || $json.callbackToken }}"
             }
           ]
         },
-        "options": { "timeout": 30000 }
-      },
-      "id": "login-bytewire",
-      "name": "1. Login to ByteWire API",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [480, 300]
-    },
-    {
-      "parameters": {
-        "method": "GET",
-        "url": "https://ytvideo.harikothapalli.space/api/history",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [{ "name": "Authorization", "value": "=Bearer {{ $json.token }}" }]
-        },
-        "options": { "timeout": 30000 }
+        "options": {
+          "timeout": 30000
+        }
       },
       "id": "get-video-history",
       "name": "2. Get Video History",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [700, 300]
+      "position": [
+        480,
+        300
+      ]
     },
     {
       "parameters": {
-        "jsCode": "let webhookPayload = null;\nlet targetVideoId = null;\nlet singleShortIndex = null;\nlet isSingleShort = false;\nlet isFullVideoOnly = false;\n\ntry {\n  const webhookNode = $(\"Webhook Trigger (ByteWire Push)\").first();\n  webhookPayload = webhookNode?.json?.body || webhookNode?.json;\n  targetVideoId = webhookPayload?.videoId;\n  singleShortIndex = webhookPayload?.shortIndex || webhookPayload?.factIndex;\n  isSingleShort = webhookPayload?.action === \"post_reel\" || webhookPayload?.event === \"upload_single_short\" || !!singleShortIndex;\n  isFullVideoOnly = webhookPayload?.action === \"post_full_video\" || webhookPayload?.event === \"upload_full_video\";\n\n  if (webhookPayload?.event === \"ping\" || webhookPayload?.action === \"test_connection\") {\n    return [{ json: { skip: true, status: \"ok\", message: \"ByteWire n8n Webhook connection verified successfully!\" } }];\n  }\n} catch (_) {}\n\nif (!targetVideoId) {\n  return [{ json: { skip: true, message: \"No videoId provided in webhook payload. Execution skipped.\" } }];\n}\n\nlet token = webhookPayload?.token || webhookPayload?.callbackToken;\ntry {\n  if (!token) {\n    const loginData = $(\"1. Login to ByteWire API\").first().json;\n    token = loginData.token;\n  }\n} catch (_) {}\n\nconst allItems = $input.all().map(item => item.json);\nconst videoList = allItems.length === 1 && Array.isArray(allItems[0]) ? allItems[0] : allItems;\n\nlet pendingUploads = [];\nif (isSingleShort) {\n  // DEDUPLICATION: Find targeted video & verify this specific short has NOT already been posted\n  pendingUploads = videoList.filter(v => {\n    if (!v || String(v._id) !== String(targetVideoId)) return false;\n    if (v.disableAutoUpload) return false;\n    const s = (v.shorts || []).find((sh, idx) => Number(sh.factIndex) === Number(singleShortIndex) || (idx + 1) === Number(singleShortIndex));\n    return s && !s.disableAutoUpload && !s.isPosted && !s.youtubeShortId && !s.youtubeShortUrl;\n  });\n} else {\n  // DEDUPLICATION: Find targeted video & verify it has NOT already been posted\n  pendingUploads = videoList.filter(v => v && String(v._id) === String(targetVideoId) && !v.disableAutoUpload && !v.youtubeVideoId && !v.isPosted && !v.youtubeUrl);\n}\n\nif (pendingUploads.length === 0) {\n  return [{ json: { skip: true, message: \"Video or short is already published or upload is disabled. Skipped to prevent duplicate posting.\" } }];\n}\n\nconst video = pendingUploads[0];\nreturn [{\n  json: {\n    skip: false,\n    isSingleShort: isSingleShort,\n    isFullVideoOnly: isFullVideoOnly,\n    singleShortIndex: singleShortIndex,\n    webhookPayload: webhookPayload,\n    videoId: video._id,\n    token: token,\n    title: video.title,\n    subject: video.subject,\n    status: video.status,\n    youtubeMetadata: video.youtubeMetadata || {},\n    shorts: (video.shorts || []).slice(0, 3),\n    shortsCount: Math.min(3, (video.shorts || []).length),\n    videoUrl: \"https://ytvideo.harikothapalli.space/videos/\" + video._id + \".mp4\",\n    thumbnailUrl: \"https://ytvideo.harikothapalli.space/thumbnails/\" + video._id + \".png\"\n  }\n}];"
+        "jsCode": "let webhookPayload = null;\nlet targetVideoId = null;\nlet singleShortIndex = null;\nlet isSingleShort = false;\nlet isFullVideoOnly = false;\n\ntry {\n  const webhookNode = $(\"Webhook Trigger (ByteWire Push)\").first();\n  webhookPayload = webhookNode?.json?.body || webhookNode?.json;\n  targetVideoId = webhookPayload?.videoId;\n  singleShortIndex = webhookPayload?.shortIndex || webhookPayload?.factIndex;\n  isSingleShort = webhookPayload?.action === \"post_reel\" || webhookPayload?.event === \"upload_single_short\" || !!singleShortIndex;\n  isFullVideoOnly = webhookPayload?.action === \"post_full_video\" || webhookPayload?.event === \"upload_full_video\";\n\n  if (webhookPayload?.event === \"ping\" || webhookPayload?.action === \"test_connection\") {\n    return [{ json: { skip: true, status: \"ok\", message: \"ByteWire n8n Webhook connection verified successfully!\" } }];\n  }\n} catch (_) {}\n\nif (!targetVideoId) {\n  return [{ json: { skip: true, message: \"No videoId provided in webhook payload. Execution skipped.\" } }];\n}\n\nconst token = webhookPayload?.token || webhookPayload?.callbackToken || \"\";\nconst appUrl = webhookPayload?.appUrl || \"https://ytvideo.harikothapalli.space\";\n\nconst allItems = $input.all().map(item => item.json);\nconst videoList = allItems.length === 1 && Array.isArray(allItems[0]) ? allItems[0] : allItems;\n\nlet pendingUploads = [];\nif (isSingleShort) {\n  // DEDUPLICATION: Find targeted video & verify this specific short has NOT already been posted\n  pendingUploads = videoList.filter(v => {\n    if (!v || String(v._id) !== String(targetVideoId)) return false;\n    if (v.disableAutoUpload) return false;\n    const s = (v.shorts || []).find((sh, idx) => Number(sh.factIndex) === Number(singleShortIndex) || (idx + 1) === Number(singleShortIndex));\n    return s && !s.disableAutoUpload && !s.isPosted && !s.youtubeShortId && !s.youtubeShortUrl;\n  });\n} else {\n  // DEDUPLICATION: Find targeted video & verify it has NOT already been posted\n  pendingUploads = videoList.filter(v => v && String(v._id) === String(targetVideoId) && !v.disableAutoUpload && !v.youtubeVideoId && !v.isPosted && !v.youtubeUrl);\n}\n\nif (pendingUploads.length === 0) {\n  return [{ json: { skip: true, message: \"Video or short is already published or upload is disabled. Skipped to prevent duplicate posting.\" } }];\n}\n\nconst video = pendingUploads[0];\nreturn [{\n  json: {\n    skip: false,\n    isSingleShort: isSingleShort,\n    isFullVideoOnly: isFullVideoOnly,\n    singleShortIndex: singleShortIndex,\n    webhookPayload: webhookPayload,\n    videoId: video._id,\n    appUrl: appUrl,\n    token: token,\n    title: video.title,\n    subject: video.subject,\n    status: video.status,\n    youtubeMetadata: video.youtubeMetadata || {},\n    shorts: (video.shorts || []).slice(0, 3),\n    shortsCount: Math.min(3, (video.shorts || []).length),\n    videoUrl: appUrl + \"/videos/\" + video._id + \".mp4\",\n    thumbnailUrl: appUrl + \"/thumbnails/\" + video._id + \".png\"\n  }\n}];"
       },
       "id": "filter-pending-videos",
       "name": "3. Find Pending Upload",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [920, 300]
+      "position": [
+        920,
+        300
+      ]
     },
     {
       "parameters": {
         "conditions": {
-          "conditions": [{ "id": "check-skip", "leftValue": "={{ $json.skip }}", "rightValue": false, "operator": { "type": "boolean", "operation": "equals" } }],
+          "conditions": [
+            {
+              "id": "check-skip",
+              "leftValue": "={{ $json.skip }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
           "combinator": "and"
         },
         "options": {}
@@ -78,7 +79,10 @@
       "name": "4. Has Video to Upload?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [1140, 300]
+      "position": [
+        1140,
+        300
+      ]
     },
     {
       "parameters": {
@@ -86,15 +90,25 @@
         "url": "=https://ytvideo.harikothapalli.space/api/video/{{ $json.videoId }}",
         "sendHeaders": true,
         "headerParameters": {
-          "parameters": [{ "name": "Authorization", "value": "=Bearer {{ $json.token }}" }]
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
         },
-        "options": { "timeout": 30000 }
+        "options": {
+          "timeout": 30000
+        }
       },
       "id": "get-video-details",
       "name": "5. Get Full Video Details",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1380, 200]
+      "position": [
+        1380,
+        200
+      ]
     },
     {
       "parameters": {
@@ -104,7 +118,10 @@
       "name": "6. Prepare Video/Short Data",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1600, 200]
+      "position": [
+        1600,
+        200
+      ]
     },
     {
       "parameters": {
@@ -112,15 +129,30 @@
         "url": "={{ $json.videoDownloadUrl }}",
         "sendHeaders": true,
         "headerParameters": {
-          "parameters": [{ "name": "Authorization", "value": "=Bearer {{ $json.token }}" }]
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
         },
-        "options": { "timeout": 600000, "response": { "response": { "responseFormat": "file" } } }
+        "options": {
+          "timeout": 600000,
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
       },
       "id": "download-video-file",
       "name": "7. Download Video File",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1820, 200]
+      "position": [
+        1820,
+        200
+      ]
     },
     {
       "parameters": {
@@ -146,7 +178,10 @@
       "name": "8. Upload to YouTube",
       "type": "n8n-nodes-base.youTube",
       "typeVersion": 1,
-      "position": [2040, 200],
+      "position": [
+        2040,
+        200
+      ],
       "credentials": {
         "youTubeOAuth2Api": {
           "id": "youtube-oauth2-credential",
@@ -180,7 +215,10 @@
       "name": "8a. Download Thumbnail",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [2150, 200],
+      "position": [
+        2150,
+        200
+      ],
       "continueOnFail": true
     },
     {
@@ -208,7 +246,10 @@
       "name": "8b. Upload Thumbnail to YouTube",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [2260, 200],
+      "position": [
+        2260,
+        200
+      ],
       "credentials": {
         "youTubeOAuth2Api": {
           "id": "youtube-oauth2-credential",
@@ -225,7 +266,10 @@
       "name": "9. Log Upload Result",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [2380, 200]
+      "position": [
+        2380,
+        200
+      ]
     },
     {
       "parameters": {
@@ -235,26 +279,153 @@
       "name": "10. Final Publish Summary",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [2590, 200]
+      "position": [
+        2590,
+        200
+      ]
     }
   ],
   "connections": {
-    "Webhook Trigger (ByteWire Push)": { "main": [[{ "node": "1. Login to ByteWire API", "type": "main", "index": 0 }]] },
-    "1. Login to ByteWire API": { "main": [[{ "node": "2. Get Video History", "type": "main", "index": 0 }]] },
-    "2. Get Video History": { "main": [[{ "node": "3. Find Pending Upload", "type": "main", "index": 0 }]] },
-    "3. Find Pending Upload": { "main": [[{ "node": "4. Has Video to Upload?", "type": "main", "index": 0 }]] },
-    "4. Has Video to Upload?": { "main": [[{ "node": "5. Get Full Video Details", "type": "main", "index": 0 }], [{ "node": "10. Final Publish Summary", "type": "main", "index": 0 }]] },
-    "5. Get Full Video Details": { "main": [[{ "node": "6. Prepare Video/Short Data", "type": "main", "index": 0 }]] },
-    "6. Prepare Video/Short Data": { "main": [[{ "node": "7. Download Video File", "type": "main", "index": 0 }]] },
-    "7. Download Video File": { "main": [[{ "node": "8. Upload to YouTube", "type": "main", "index": 0 }]] },
-    "8. Upload to YouTube": { "main": [[{ "node": "8a. Download Thumbnail", "type": "main", "index": 0 }]] },
-    "8a. Download Thumbnail": { "main": [[{ "node": "8b. Upload Thumbnail to YouTube", "type": "main", "index": 0 }]] },
-    "8b. Upload Thumbnail to YouTube": { "main": [[{ "node": "9. Log Upload Result", "type": "main", "index": 0 }]] },
-    "9. Log Upload Result": { "main": [[{ "node": "10. Final Publish Summary", "type": "main", "index": 0 }]] }
+    "Webhook Trigger (ByteWire Push)": {
+      "main": [
+        [
+          {
+            "node": "2. Get Video History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Get Video History": {
+      "main": [
+        [
+          {
+            "node": "3. Find Pending Upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. Find Pending Upload": {
+      "main": [
+        [
+          {
+            "node": "4. Has Video to Upload?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Has Video to Upload?": {
+      "main": [
+        [
+          {
+            "node": "5. Get Full Video Details",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "10. Final Publish Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5. Get Full Video Details": {
+      "main": [
+        [
+          {
+            "node": "6. Prepare Video/Short Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6. Prepare Video/Short Data": {
+      "main": [
+        [
+          {
+            "node": "7. Download Video File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7. Download Video File": {
+      "main": [
+        [
+          {
+            "node": "8. Upload to YouTube",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "8. Upload to YouTube": {
+      "main": [
+        [
+          {
+            "node": "8a. Download Thumbnail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "8a. Download Thumbnail": {
+      "main": [
+        [
+          {
+            "node": "8b. Upload Thumbnail to YouTube",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "8b. Upload Thumbnail to YouTube": {
+      "main": [
+        [
+          {
+            "node": "9. Log Upload Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "9. Log Upload Result": {
+      "main": [
+        [
+          {
+            "node": "10. Final Publish Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
   },
   "pinData": {},
-  "settings": { "executionOrder": "v1", "saveManualExecutions": true },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
   "staticData": null,
-  "tags": [{ "id": "bytewire-tag", "name": "bytewire-youtube" }],
+  "tags": [
+    {
+      "id": "bytewire-tag",
+      "name": "bytewire-youtube"
+    }
+  ],
   "versionId": "2"
 }

@@ -170,17 +170,37 @@ async function triggerDailyGeneration(io, isManual = false) {
 
 
 /**
- * 06:00 AM: Publish Today's Full Videos to YouTube.
- * Iterates through all completed videos from today (Telugu & English) and dispatches any unposted full videos.
+ * Compute start of "today" (00:00:00) in the configured schedule timezone (default: Asia/Kolkata).
+ * Prevents UTC-vs-IST midnight mismatch on EC2 where 4:00 AM / 5:00 AM IST falls on the previous UTC day.
+ */
+function getTodayStartInTimezone(timezone = process.env.SCHEDULE_TIMEZONE || "Asia/Kolkata") {
+  const now = new Date();
+  if (timezone === "Asia/Kolkata" || timezone === "IST") {
+    const dateStr = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(now);
+    return new Date(`${dateStr}T00:00:00+05:30`);
+  }
+  const tzNow = new Date(now.toLocaleString("en-US", { timeZone: timezone }));
+  const diffMs = now.getTime() - tzNow.getTime();
+  tzNow.setHours(0, 0, 0, 0);
+  return new Date(tzNow.getTime() + diffMs);
+}
+
+/**
+ * 05:30 / 06:00 AM Backup: Publish Today's Unposted Full Videos to YouTube.
+ * Full videos normally post immediately upon generation completion; this acts as a safe retry if an immediate upload failed.
  */
 async function publishDailyFullVideo(io) {
-  console.log("[Scheduler] ⏰ 6:00 AM trigger fired! Publishing today's full videos to YouTube...");
+  console.log("[Scheduler] ⏰ Full Video backup check fired! Checking for any unposted full videos from today...");
   try {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
+    const todayStart = getTodayStartInTimezone();
 
     // Find all today's completed videos that haven't been posted yet
-    let pendingVideos = await Video.find({
+    const pendingVideos = await Video.find({
       status: "Completed",
       createdAt: { $gte: todayStart },
       disableAutoUpload: { $ne: true },
@@ -191,30 +211,38 @@ async function publishDailyFullVideo(io) {
     }).sort({ createdAt: 1 });
 
     if (pendingVideos.length === 0) {
-      console.log("[Scheduler 6:00 AM] ℹ️ No unposted completed video found from today for YouTube upload. Skipping (will not re-upload old videos).");
-      return { success: true, skipped: true, reason: "No new completed video from today to publish" };
+      console.log("[Scheduler Full Video] ℹ️ All completed videos from today are already posted or uploading. Skipping.");
+      return { success: true, skipped: true, reason: "All today's completed videos are already posted" };
     }
 
     const results = [];
     for (const video of pendingVideos) {
-      if (video.isPosted || video.youtubeVideoId || video.youtubeUrl) {
-        console.log(`[Scheduler 6:00 AM] Video '${video.title}' (${video._id}) is ALREADY posted. Skipping duplicate upload.`);
+      // Atomic DB lock so concurrent triggers can never double-post
+      const locked = await Video.findOneAndUpdate(
+        {
+          _id: video._id,
+          disableAutoUpload: { $ne: true },
+          isPosted: { $ne: true },
+          isUploading: { $ne: true },
+          $or: [{ youtubeVideoId: "" }, { youtubeVideoId: null }, { youtubeVideoId: { $exists: false } }]
+        },
+        { $set: { isUploading: true, uploadStartedAt: new Date() } },
+        { new: true }
+      );
+      if (!locked) {
+        console.log(`[Scheduler Full Video] Video '${video.title}' (${video._id}) is already posted or uploading. Skipping.`);
         continue;
       }
 
-      console.log(`[Scheduler 6:00 AM] Found pending video '${video.title}' (${video._id}). Locking and dispatching to YouTube uploader...`);
-      video.isUploading = true;
-      video.uploadStartedAt = new Date();
-      await video.save();
-
-      const dispatchResult = await dispatchFullVideoToWebhook(video);
+      console.log(`[Scheduler Full Video] Found unposted video '${video.title}' (${video._id}). Dispatching to YouTube uploader...`);
+      const dispatchResult = await dispatchFullVideoToWebhook(locked);
 
       if (!dispatchResult.dispatched && !dispatchResult.timeout) {
-        video.isUploading = false;
-        await video.save();
+        locked.isUploading = false;
+        await locked.save();
         const errReason = dispatchResult.error || dispatchResult.reason || "Dispatch failed";
-        console.warn(`[Scheduler 6:00 AM] Dispatch failed for video '${video.title}': ${errReason}`);
-        results.push({ videoId: video._id, success: false, reason: errReason });
+        console.warn(`[Scheduler Full Video] Dispatch failed for video '${locked.title}': ${errReason}`);
+        results.push({ videoId: locked._id, success: false, reason: errReason });
         continue;
       }
 
@@ -224,86 +252,103 @@ async function publishDailyFullVideo(io) {
         ytId = respObj?.youtubeVideoId || respObj?.uploadId || respObj?.id || "";
       }
 
-      video.isUploading = false;
+      locked.isUploading = false;
       // Mark permanently posted so this video can NEVER be posted more than once
-      video.isPosted = true;
-      video.postedAt = video.postedAt || new Date();
+      locked.isPosted = true;
+      locked.postedAt = locked.postedAt || new Date();
       if (ytId) {
-        video.youtubeVideoId = ytId;
-        video.youtubeUrl = `https://www.youtube.com/watch?v=${ytId}`;
+        locked.youtubeVideoId = ytId;
+        locked.youtubeUrl = `https://www.youtube.com/watch?v=${ytId}`;
       }
-      await video.save();
+      await locked.save();
 
       if (io) {
-        io.emit("video_updated", video);
-        io.emit("job_update", video);
+        io.emit("video_updated", locked);
+        io.emit("job_update", locked);
       }
 
-      results.push({ videoId: video._id, success: true, dispatchResult });
+      results.push({ videoId: locked._id, success: true, dispatchResult });
     }
 
     lastPublishExecutionTime.fullVideo = new Date();
     return { success: true, results };
   } catch (err) {
-    console.error("[Scheduler 6:00 AM] Error publishing full video:", err);
+    console.error("[Scheduler Full Video] Error publishing full video:", err);
     return { success: false, error: err.message };
   }
 }
 
 /**
- * 09:00 AM, 02:00 PM (14:00), 06:00 PM (18:00): Publish Individual Short to YouTube.
- * Skips automatically if the short was already manually or previously posted.
- * Supports multiple daily videos (Telugu & English) by checking all candidate videos from today.
+ * 09:00 AM, 02:00 PM (14:00), 06:00 PM (18:00): Publish 1 Telugu Short & 1 English Short to YouTube.
+ * Picks the latest completed Telugu video and latest completed English video from today (IST),
+ * and posts Short #shortIdx from each (1 Telugu + 1 English per time slot).
  * @param {Object} io - Socket.io instance
  * @param {number} shortIdx - 1, 2, or 3
  */
 async function publishDailyShort(io, shortIdx) {
   const slotName = shortIdx === 1 ? "9:00 AM (Short #1)" : (shortIdx === 2 ? "2:00 PM (Short #2)" : "6:00 PM (Short #3)");
-  console.log(`[Scheduler] ⏰ ${slotName} trigger fired! Publishing Short #${shortIdx} to YouTube...`);
+  console.log(`[Scheduler] ⏰ ${slotName} trigger fired! Publishing 1 Telugu + 1 English Short #${shortIdx} to YouTube...`);
 
   try {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
+    const todayStart = getTodayStartInTimezone();
 
-    // Look for today's completed videos with shorts (Telugu first, then English)
-    let candidateVideos = await Video.find({
-      status: "Completed",
-      createdAt: { $gte: todayStart },
-      "shorts.0": { $exists: true }
-    }).sort({ createdAt: 1 });
+    // Pick 1 Telugu video and 1 English video from today (preferring automated, newest first)
+    const [teluguVideo, englishVideo] = await Promise.all([
+      Video.findOne({
+        status: "Completed",
+        language: "telugu",
+        createdAt: { $gte: todayStart },
+        "shorts.0": { $exists: true }
+      }).sort({ isAutomated: -1, createdAt: -1 }),
+      Video.findOne({
+        status: "Completed",
+        language: "english",
+        createdAt: { $gte: todayStart },
+        "shorts.0": { $exists: true }
+      }).sort({ isAutomated: -1, createdAt: -1 })
+    ]);
+
+    const candidateVideos = [teluguVideo, englishVideo].filter(Boolean);
 
     if (candidateVideos.length === 0) {
-      console.log(`[Scheduler ${slotName}] ℹ️ No completed video with shorts found from today. Skipping (will not re-upload old shorts).`);
+      console.log(`[Scheduler ${slotName}] ℹ️ No completed Telugu or English video with shorts found from today (since ${todayStart.toISOString()}). Skipping.`);
       return { success: true, skipped: true, reason: "No video for today with shorts" };
     }
 
     const results = [];
-    for (const video of candidateVideos) {
+    for (let i = 0; i < candidateVideos.length; i++) {
+      const video = candidateVideos[i];
       const short = (video.shorts || []).find((s, idx) => (s.factIndex === shortIdx || idx + 1 === shortIdx));
       if (!short) {
+        console.log(`[Scheduler ${slotName}] ℹ️ Short #${shortIdx} not found on ${video.language} video '${video.title}'.`);
         continue;
       }
 
       // Skip if upload disabled on whole video or on this specific short
       if (video.disableAutoUpload || short.disableAutoUpload) {
-        console.log(`[Scheduler ${slotName}] 🚫 Auto-upload disabled for video '${video.title}' or Short #${shortIdx}. Skipping.`);
+        console.log(`[Scheduler ${slotName}] 🚫 Auto-upload disabled for ${video.language} video '${video.title}' or Short #${shortIdx}. Skipping.`);
         continue;
       }
 
       // Skip if already posted or manually uploaded
       if (short.isPosted || short.youtubeShortId || short.youtubeShortUrl) {
-        console.log(`[Scheduler ${slotName}] ⏭️ Short #${shortIdx} for video '${video.title}' is ALREADY posted/uploaded. Skipping.`);
+        console.log(`[Scheduler ${slotName}] ⏭️ Short #${shortIdx} (${video.language}) for '${video.title}' is ALREADY posted/uploaded. Skipping.`);
         continue;
       }
 
       // Skip if currently uploading
       const isUploadingStale = short.uploadStartedAt && (Date.now() - new Date(short.uploadStartedAt).getTime() > 15 * 60 * 1000);
       if (short.isUploading && !isUploadingStale) {
-        console.log(`[Scheduler ${slotName}] ⏳ Short #${shortIdx} for video '${video.title}' is currently uploading. Skipping.`);
+        console.log(`[Scheduler ${slotName}] ⏳ Short #${shortIdx} (${video.language}) for '${video.title}' is currently uploading. Skipping.`);
         continue;
       }
 
-      console.log(`[Scheduler ${slotName}] Found Short #${shortIdx} ('${short.title}') for video '${video.title}'. Locking and dispatching to YouTube uploader...`);
+      // Add a brief 5-second pause between Telugu and English short dispatches so n8n handles them cleanly
+      if (i > 0) {
+        await new Promise((r) => setTimeout(r, 5000));
+      }
+
+      console.log(`[Scheduler ${slotName}] Dispatching ${video.language.toUpperCase()} Short #${shortIdx} ('${short.title}') for video '${video.title}'...`);
       short.isUploading = true;
       short.uploadStartedAt = new Date();
       await video.save();
@@ -314,8 +359,8 @@ async function publishDailyShort(io, shortIdx) {
         short.isUploading = false;
         await video.save();
         const errReason = dispatchResult.error || dispatchResult.reason || "Dispatch failed";
-        console.warn(`[Scheduler ${slotName}] Dispatch failed for Short #${shortIdx} (${video.title}): ${errReason}`);
-        results.push({ videoId: video._id, shortIdx, success: false, reason: errReason });
+        console.warn(`[Scheduler ${slotName}] Dispatch failed for ${video.language} Short #${shortIdx} (${video.title}): ${errReason}`);
+        results.push({ videoId: video._id, language: video.language, shortIdx, success: false, reason: errReason });
         continue;
       }
 
@@ -339,8 +384,8 @@ async function publishDailyShort(io, shortIdx) {
         io.emit("video_updated", video);
       }
 
-      console.log(`[Scheduler ${slotName}] Short #${shortIdx} for '${video.title}' dispatched successfully. Result:`, dispatchResult.dispatched);
-      results.push({ videoId: video._id, shortIdx, success: true, dispatchResult });
+      console.log(`[Scheduler ${slotName}] ✅ ${video.language.toUpperCase()} Short #${shortIdx} for '${video.title}' dispatched successfully.`);
+      results.push({ videoId: video._id, language: video.language, shortIdx, success: true, dispatchResult });
     }
 
     if (shortIdx === 1) lastPublishExecutionTime.short1 = new Date();
@@ -381,12 +426,12 @@ function initScheduler(app) {
   const short2Cron = process.env.AUTO_PUBLISH_SHORT_2_CRON || "0 14 * * *"; // 2:00 PM daily
   const short3Cron = process.env.AUTO_PUBLISH_SHORT_3_CRON || "0 18 * * *"; // 6:00 PM daily
 
-  console.log(`[Scheduler] 🚀 Automated Daily Telugu Publishing Pipeline initialized! (Timezone: ${timezone})`);
-  console.log(`  ▶ 04:00 AM (${genCron}) → Generate Daily Telugu Video & 3 Shorts (No Subtitles)`);
-  console.log(`  ▶ 05:30 AM (${fullVideoCron}) → Post Full Telugu Video on YouTube`);
-  console.log(`  ▶ 09:00 AM (${short1Cron}) → Post Short #1 on YouTube`);
-  console.log(`  ▶ 02:00 PM (${short2Cron}) → Post Short #2 on YouTube`);
-  console.log(`  ▶ 06:00 PM (${short3Cron}) → Post Short #3 on YouTube`);
+  console.log(`[Scheduler] 🚀 Automated Daily Dual-Language Publishing Pipeline initialized! (Timezone: ${timezone})`);
+  console.log(`  ▶ Generation (${genCron}) → Generate Telugu & English Videos + 3 Shorts each (Full videos auto-post immediately on completion)`);
+  console.log(`  ▶ Backup Check (${fullVideoCron}) → Retry any unposted full videos from today`);
+  console.log(`  ▶ 09:00 AM (${short1Cron}) → Post Short #1 (1 Telugu + 1 English) on YouTube`);
+  console.log(`  ▶ 02:00 PM (${short2Cron}) → Post Short #2 (1 Telugu + 1 English) on YouTube`);
+  console.log(`  ▶ 06:00 PM (${short3Cron}) → Post Short #3 (1 Telugu + 1 English) on YouTube`);
 
   const io = app.get("io");
 

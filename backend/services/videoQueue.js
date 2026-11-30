@@ -134,17 +134,16 @@ class VideoQueue {
         await latestDoc.save();
         this.broadcastUpdate(latestDoc);
 
-        // 1. Publishing handling:
-        // Automated videos MUST NOT auto-upload immediately here because the publishing scheduler
-        // is explicitly scheduled to publish the full video at 5:30/6:00 AM and shorts at 9:00 AM, 2:00 PM, 6:00 PM.
-        // This guarantees each automated video and short is posted strictly once.
-        if (latestDoc.isAutomated) {
-          this.logsBuffer += `\n[SYSTEM] Video generated successfully. Queued for automated publishing (Full video at 5:30/6:00 AM, Shorts at 9:00 AM, 2:00 PM, 6:00 PM).`;
+        // 1. Immediately upload completed full video to YouTube via webhook uploader
+        //    (Both automated Telugu/English and manual videos post upon completion unless disabled or already posted).
+        //    Shorts remain scheduled for 9:00 AM, 2:00 PM, and 6:00 PM (1 Telugu + 1 English per slot).
+        if (!latestDoc.disableAutoUpload && !latestDoc.isPosted) {
+          await this.autoUploadToYouTube(latestDoc);
+        } else if (latestDoc.disableAutoUpload) {
+          this.logsBuffer += `\n[SYSTEM] Video saved locally (YouTube auto-upload disabled).`;
           latestDoc.logs = this.logsBuffer;
           await latestDoc.save();
           this.broadcastUpdate(latestDoc);
-        } else if (!latestDoc.disableAutoUpload && !latestDoc.isPosted) {
-          await this.autoUploadToYouTube(latestDoc);
         }
 
         // 2. Chaining: If this was automated Telugu video, trigger English generation next
@@ -189,10 +188,27 @@ class VideoQueue {
       return;
     }
 
+    // Atomic DB lock so concurrent triggers can never double-post the same video
+    const lockedDoc = await Video.findOneAndUpdate(
+      {
+        _id: videoDoc._id,
+        disableAutoUpload: { $ne: true },
+        isPosted: { $ne: true },
+        isUploading: { $ne: true },
+        $or: [{ youtubeVideoId: "" }, { youtubeVideoId: null }, { youtubeVideoId: { $exists: false } }]
+      },
+      { $set: { isUploading: true, uploadStartedAt: new Date() } },
+      { new: true }
+    );
+    if (!lockedDoc) {
+      console.log(`[VideoQueue] Video '${videoDoc.title}' (${videoDoc._id}) is already posted, uploading, or disabled. Skipping.`);
+      return;
+    }
+
     console.log(`[VideoQueue] 🚀 Video generated! Automatically uploading '${videoDoc.title}' to YouTube...`);
     this.logsBuffer += `\n[SYSTEM] Video generation completed. Automatically uploading full video to YouTube...`;
     videoDoc.isUploading = true;
-    videoDoc.uploadStartedAt = new Date();
+    videoDoc.uploadStartedAt = lockedDoc.uploadStartedAt;
     videoDoc.logs = this.logsBuffer;
     await videoDoc.save();
     this.broadcastUpdate(videoDoc);

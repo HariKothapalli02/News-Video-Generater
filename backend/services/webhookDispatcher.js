@@ -205,6 +205,8 @@ async function dispatchShortToWebhook({ video, short, shortIdx }) {
     action: "post_reel",
     event: "upload_single_short",
     videoId: video._id.toString(),
+    language: video.language || "english",
+    appUrl: baseUrl,
     shortIndex: shortIdx,
     factIndex: shortIdx,
     token: callbackToken,
@@ -260,6 +262,8 @@ async function dispatchFullVideoToWebhook(video) {
     action: "post_full_video",
     event: "upload_full_video",
     videoId: video._id.toString(),
+    language: video.language || "english",
+    appUrl: baseUrl,
     token: callbackToken,
     callbackToken: callbackToken,
     title: uploadTitle,
@@ -290,9 +294,12 @@ async function testWebhookConnection(testUrl) {
     };
   }
 
+  const baseUrl = process.env.APP_URL || "https://ytvideo.harikothapalli.space";
   const payload = {
     action: "test_connection",
     event: "ping",
+    appUrl: baseUrl,
+    token: createCallbackToken("ping"),
     timestamp: new Date().toISOString()
   };
 
