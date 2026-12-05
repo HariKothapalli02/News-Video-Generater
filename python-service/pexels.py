@@ -71,15 +71,30 @@ def search_pexels_videos(query, count=3):
 
         links = []
         for video in videos:
+            # Skip ultra-short clips (< 3s) or portrait clips that look improper in 16:9
+            if (video.get("duration") or 0) < 3:
+                continue
+            v_w = video.get("width") or 0
+            v_h = video.get("height") or 0
+            if v_w and v_h and v_w < v_h:
+                continue
+
             files = video.get("video_files", [])
             if not files:
                 continue
 
-            # Prioritize crisp Full HD 1080p, then 720p HD.
+            # Prioritize crisp Full HD 1080p, then 720p HD (landscape only, >= 960px wide).
             # Avoid 4K/UHD (width > 1920 or height > 1080) to prevent memory exhaustion on cloud servers.
-            valid_files = [f for f in files if f.get("link") and f.get("file_type") == "video/mp4"]
+            valid_files = [
+                f for f in files
+                if f.get("link") and f.get("file_type") == "video/mp4"
+                and (f.get("width") or 0) >= 960
+                and (f.get("width") or 0) >= (f.get("height") or 0)
+            ]
             if not valid_files:
-                valid_files = [f for f in files if f.get("link")]
+                valid_files = [f for f in files if f.get("link") and (f.get("width") or 0) >= (f.get("height") or 0)]
+            if not valid_files:
+                continue
 
             fhd_files = [f for f in valid_files if f.get("width") == 1920 or f.get("height") == 1080]
             hd_files = [f for f in valid_files if f.get("width") == 1280 or f.get("height") == 720]

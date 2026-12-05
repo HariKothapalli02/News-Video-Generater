@@ -155,15 +155,23 @@ def main():
 
                 print("@STATUS: Selecting News", flush=True)
                 print("@PROGRESS: 20", flush=True)
-                facts_count = args.facts_count if (hasattr(args, "facts_count") and args.facts_count) else int(os.getenv("FACTS_PER_VIDEO", 10))
-                if facts_count < 10 and not os.getenv("ALLOW_SHORT_FACTS_COUNT"):
-                    print(f"[LOG] Enforcing full 10 news facts for broadcast video (overriding setting of {facts_count}).", flush=True)
-                    facts_count = 10
-                print(f"[LOG] Evaluating candidate stories with Gemini AI for Top {facts_count} High-CTR & viral appeal (Top 3 designated for Shorts)...", flush=True)
-                top_stories = gemini.select_top_10_news(candidate_items, subject, video_type, count=facts_count)
-                print(f"[LOG] Selected {len(top_stories)} top stories. Generating broadcast script...", flush=True)
-                script_text = gemini.generate_script(top_stories, subject, language, custom_prompt)
-                print(f"[LOG] News script written successfully by Gemini AI ({len(top_stories)} stories included).", flush=True)
+                if video_type == "telugu_deep_dive":
+                    print(f"[LOG] Evaluating all {len(candidate_items)} Telugu stories with Gemini AI to select the SINGLE heaviest, highest-impact story...", flush=True)
+                    selected_deep = gemini.select_heaviest_telugu_story(candidate_items)
+                    print(f"[LOG] Selected heaviest Telugu story: '{selected_deep.get('topic_english', '')}' ({len(selected_deep.get('related_stories', []))} sources combined).", flush=True)
+                    print("[LOG] Writing 4-5 minute original Telugu deep-dive script (6 chapters)...", flush=True)
+                    script_text = gemini.generate_telugu_deep_dive_script(selected_deep, custom_prompt)
+                    print("[LOG] Telugu deep-dive broadcast script generated successfully.", flush=True)
+                else:
+                    facts_count = args.facts_count if (hasattr(args, "facts_count") and args.facts_count) else int(os.getenv("FACTS_PER_VIDEO", 10))
+                    if facts_count < 10 and not os.getenv("ALLOW_SHORT_FACTS_COUNT"):
+                        print(f"[LOG] Enforcing full 10 news facts for broadcast video (overriding setting of {facts_count}).", flush=True)
+                        facts_count = 10
+                    print(f"[LOG] Evaluating candidate stories with Gemini AI for Top {facts_count} High-CTR & viral appeal (Top 3 designated for Shorts)...", flush=True)
+                    top_stories = gemini.select_top_10_news(candidate_items, subject, video_type, count=facts_count)
+                    print(f"[LOG] Selected {len(top_stories)} top stories. Generating broadcast script...", flush=True)
+                    script_text = gemini.generate_script(top_stories, subject, language, custom_prompt)
+                    print(f"[LOG] News script written successfully by Gemini AI ({len(top_stories)} stories included).", flush=True)
 
             with open(script_path, "w", encoding="utf-8") as f:
                 f.write(script_text)

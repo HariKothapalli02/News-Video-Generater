@@ -169,9 +169,12 @@ def collect_news(video_type="tech_news"):
 
     # Determine feed group
     vt = (video_type or "").lower()
-    if vt in ["telugu_news", "telugu", "telugu_breaking"]:
+    max_items = MAX_CANDIDATE_ITEMS
+    if vt in ["telugu_news", "telugu", "telugu_breaking", "telugu_deep_dive"]:
         feeds_to_use = FEEDS_TELUGU
         feed_label = "Telugu Breaking News (NTV, TV9, Andhra Jyothy, V6 Velugu)"
+        if vt == "telugu_deep_dive":
+            max_items = 60
     elif vt in ["india_general_news", "indian_general_news", "india_news", "political_news"]:
         feeds_to_use = FEEDS_INDIA_GENERAL
         feed_label = "India General & Political News"
@@ -194,8 +197,8 @@ def collect_news(video_type="tech_news"):
         for future in as_completed(future_to_feed):
             feed_items = future.result()
             for item in feed_items:
-                # Deduplicate by first 70 clean alphanumeric characters of the title
-                key = re.sub(r"[^a-z0-9]+", "", item["title"].lower())[:70]
+                # Deduplicate preserving Telugu/Hindi/English characters (never drop pure Telugu titles!)
+                key = re.sub(r"[^a-z0-9\u0900-\u097F\u0C00-\u0C7F]+", "", item["title"].lower())[:70]
                 if key and key not in seen:
                     seen.add(key)
                     all_items.append(item)
@@ -203,7 +206,7 @@ def collect_news(video_type="tech_news"):
     # Sort strictly by publication date (freshest breaking news first)
     all_items.sort(key=lambda item: item["published"], reverse=True)
     print(f"[LOG] Parallel RSS scrape completed. Found {len(all_items)} fresh unique stories.")
-    return all_items[:MAX_CANDIDATE_ITEMS]
+    return all_items[:max_items]
 
 
 def save_to_file(news_items):

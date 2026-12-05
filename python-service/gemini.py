@@ -419,6 +419,134 @@ NEWS STORIES:
     return raw_script
 
 
+def select_heaviest_telugu_story(news_items):
+    """
+    Evaluates ALL collected daily Telugu news items and selects the SINGLE heaviest,
+    most impactful story of the day (plus any related items covering the same topic)
+    for a 4-5 minute deep-dive Telugu broadcast.
+    """
+    formatted_items = []
+    for i, item in enumerate(news_items, 1):
+        desc = (item.get("description") or "")[:300]
+        formatted_items.append(
+            f"{i}. [{item.get('source', 'Telugu News')}] {item.get('title', '')}\n   Summary: {desc}"
+        )
+    all_news_text = "\n\n".join(formatted_items)
+
+    prompt = f"""
+You are the Chief News Editor for ByteWire Telugu News.
+Review ALL {len(news_items)} Telugu news stories collected today from NTV, TV9, Andhra Jyothy, and V6 Velugu.
+Select the ONE SINGLE BIGGEST, HEAVIEST, MOST IMPACTFUL story of the day that:
+1. Directly affects the largest number of Telugu people (Andhra Pradesh, Telangana, or major national/economy/weather/policy impact).
+2. Has rich depth, multiple angles, facts, and consequences worthy of a 4 to 5 minute deep-dive special report.
+3. Also identify any other item numbers in the list that cover the SAME story/topic so we combine all facts.
+
+Return ONLY valid JSON:
+{{
+  "primary_index": 1,
+  "related_indices": [1, 4],
+  "topic_english": "Short 4-7 word English summary of the chosen story",
+  "topic_telugu": "ఆ ప్రధాన వార్త యొక్క తెలుగు శీర్షిక",
+  "why_heaviest": "1 sentence explaining why this is today's biggest story"
+}}
+
+ALL TODAY'S TELUGU NEWS:
+{all_news_text}
+"""
+    raw = execute_gemini_with_retry(prompt)
+    cleaned = clean_json_response(raw)
+    try:
+        data = json.loads(cleaned)
+    except Exception:
+        data = {"primary_index": 1, "related_indices": [1], "topic_english": "Major Telugu breaking news", "topic_telugu": news_items[0].get("title", "")}
+
+    primary_idx = int(data.get("primary_index", 1)) - 1
+    if primary_idx < 0 or primary_idx >= len(news_items):
+        primary_idx = 0
+
+    related = []
+    seen_idx = set()
+    for r_i in [primary_idx] + [int(x) - 1 for x in data.get("related_indices", []) if str(x).isdigit()]:
+        if 0 <= r_i < len(news_items) and r_i not in seen_idx:
+            seen_idx.add(r_i)
+            related.append(news_items[r_i])
+
+    return {
+        "primary_story": news_items[primary_idx],
+        "related_stories": related,
+        "topic_english": data.get("topic_english", "Major Telugu news"),
+        "topic_telugu": data.get("topic_telugu", news_items[primary_idx].get("title", "")),
+        "why_heaviest": data.get("why_heaviest", "")
+    }
+
+
+def generate_telugu_deep_dive_script(selected_data, custom_prompt=""):
+    """
+    Generates a 4 to 5 minute (700-820 Telugu words) completely original, fact-packed
+    Telugu deep-dive broadcast script focused exclusively on ONE major news story.
+    Structured as Fact 1..Fact 6 + Outro for exact TTS segmentation & visual alignment.
+    """
+    related_stories = selected_data.get("related_stories", [selected_data.get("primary_story", {})])
+    source_context = []
+    for idx, st in enumerate(related_stories, 1):
+        source_context.append(
+            f"Source {idx} ({st.get('source', 'Telugu News')}): {st.get('title', '')}\nDetails: {st.get('description', '')}"
+        )
+    context_text = "\n\n".join(source_context)
+
+    prompt = f"""
+You are a senior investigative Telugu TV news anchor and scriptwriter for ByteWire Telugu Special Report.
+Write a comprehensive, engaging, 4 TO 5 MINUTE broadcast script (STRICTLY 700 to 820 Telugu words total) covering ONLY THIS ONE MAJOR STORY:
+Topic: {selected_data.get('topic_telugu', '')} ({selected_data.get('topic_english', '')})
+
+CRITICAL REQUIREMENTS:
+1. 100% ORIGINAL FACTS & ANALYSIS: Rewrite completely in your own original, authoritative Telugu journalistic style. Do NOT copy-paste sentences from the source snippets. Explain every detail clearly with real-world context, verified background, and cause-and-effect facts.
+2. PURE NATURAL TELUGU SCRIPT (తెలుగు లిపి): Write every narration sentence in fluent, crisp spoken Telugu (avoid unnecessary English words; write technical/official terms naturally in Telugu script).
+3. TARGET LENGTH (4 TO 5 MINUTES): Total word count MUST be between 700 and 820 words across 6 deep-dive chapters (~115 to 135 words per chapter) so the Edge-TTS narration naturally lasts 4 to 5 minutes!
+4. STRICT STRUCTURE: You MUST use EXACTLY 6 chapters labeled Fact 1, Fact 2, Fact 3, Fact 4, Fact 5, Fact 6, followed by Outro:
+
+బైట్‌వైర్ స్పెషల్ రిపోర్ట్
+
+Fact 1
+[తెలుగులో ఆకర్షణీయమైన హెడ్‌లైన్ - బ్రేకింగ్ హుక్]
+[115-135 words in pure Telugu: Dramatic breaking opening, what exactly happened today, where, and why the entire state/nation is talking about it.]
+
+Fact 2
+[తెలుగులో హెడ్‌లైన్ - అసలు నేపథ్యం & కారణాలు]
+[115-135 words in pure Telugu: Complete background history, root causes, and how this situation developed step by step.]
+
+Fact 3
+[తెలుగులో హెడ్‌లైన్ - కీలక వాస్తవాలు & వివరాలు]
+[115-135 words in pure Telugu: Deep original facts, key figures, dates, policy/technical details, and critical evidence viewers need to know.]
+
+Fact 4
+[తెలుగులో హెడ్‌లైన్ - సామాన్య ప్రజలపై ప్రభావం]
+[115-135 words in pure Telugu: How this directly impacts common citizens, families, students, farmers, or the economy.]
+
+Fact 5
+[తెలుగులో హెడ్‌లైన్ - ప్రభుత్వ & నిపుణుల స్పందన]
+[115-135 words in pure Telugu: Official statements, opposition/public reactions, and expert analysis on what is at stake.]
+
+Fact 6
+[తెలుగులో హెడ్‌లైన్ - తదుపరి ఏం జరగబోతోంది?]
+[115-135 words in pure Telugu: What happens next, upcoming decisions/timelines, and final takeaway for viewers.]
+
+Outro
+[30-45 words in pure Telugu: "ఇదీ నేటి ప్రత్యేక కథనం పూర్తి విశ్లేషణ. ఈ అంశంపై మీ అభిప్రాయాన్ని కింద కామెంట్ సెక్షన్‌లో తెలియజేయండి. ఇలాంటి మరిన్ని లోతైన తెలుగు వార్తల విశ్లేషణ కోసం బైట్‌వైర్ ఛానెల్‌ను సబ్‌స్క్రైబ్ చేసుకోండి, బెల్ ఐకాన్ క్లిక్ చేయండి."]
+
+Custom Directions: {custom_prompt or "None"}
+
+Rules:
+- NO markdown (**), NO bullet points, NO scene/camera cues, NO speaker names.
+- Output ONLY the formatted Telugu script text.
+
+SOURCE CONTEXT:
+{context_text}
+"""
+    raw_script = execute_gemini_with_retry(prompt)
+    return raw_script.strip()
+
+
 def generate_scene_plan(script, max_scenes=30):
     prompt = f"""
 You are a professional faceless YouTube news video editor.

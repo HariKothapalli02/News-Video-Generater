@@ -405,8 +405,9 @@ def create_youtube_thumbnail(
     draw.ellipse([(dot_cx - 4, dot_cy - 4), (dot_cx + 4, dot_cy + 4)], fill=(255, 230, 0, 255))
     draw.text((badge_x + pad_x + dot_space, badge_y + pad_y), badge_text, fill=(255, 255, 255, 255), font=badge_font)
 
-    # 7. Top Right High-CTR Brand & TOP 10 Pill
-    brand_text = "TOP 10 • BYTEWIRE LIVE"
+    # 7. Top Right High-CTR Brand & Format Pill
+    is_deep_dive = len(facts) <= 6
+    brand_text = "SPECIAL REPORT • BYTEWIRE" if is_deep_dive else "TOP 10 • BYTEWIRE LIVE"
     brand_font = get_best_font(20, bold=True, for_telugu=False)
     try:
         br_box = brand_font.getbbox(brand_text)
@@ -499,7 +500,10 @@ def create_youtube_thumbnail(
     # 10. Sub-headline Viral Highlights Banner (language-aware, no emoji tofu)
     sub_y = max(curr_y + 18, 430)
     sub_font = get_best_font(28, bold=True, for_telugu=is_telugu)
-    sub_text = "టాప్ 10 ముఖ్యాంశాలు  |  నేటి తాజా వార్తలు" if is_telugu else "TOP 10 STORIES  |  TODAY'S HEADLINES"
+    if is_deep_dive:
+        sub_text = "ప్రత్యేక కథనం  |  పూర్తి విశ్లేషణ" if is_telugu else "SPECIAL REPORT  |  FULL ANALYSIS"
+    else:
+        sub_text = "టాప్ 10 ముఖ్యాంశాలు  |  నేటి తాజా వార్తలు" if is_telugu else "TOP 10 STORIES  |  TODAY'S HEADLINES"
     try:
         s_box = sub_font.getbbox(sub_text)
         s_w, s_h = s_box[2] - s_box[0], s_box[3] - s_box[1]

@@ -249,8 +249,8 @@ class VideoQueue {
   }
 
   async checkAndTriggerNextJob(latestDoc) {
-    // If completed video was automated Telugu news, automatically start English news generation next
-    if (latestDoc.isAutomated && latestDoc.language === "telugu") {
+    // Only the morning automated Telugu Top-10 news chains into the English Top-10 news
+    if (latestDoc.isAutomated && latestDoc.language === "telugu" && latestDoc.videoType === "telugu_news") {
       console.log(`[VideoQueue] 🎯 Telugu video completed! Automatically triggering English news generation next...`);
       this.logsBuffer += `\n[SYSTEM] Telugu video completed! Starting English video generation pipeline...`;
       latestDoc.logs = this.logsBuffer;

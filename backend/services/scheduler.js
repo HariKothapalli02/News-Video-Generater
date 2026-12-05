@@ -168,6 +168,58 @@ async function triggerDailyGeneration(io, isManual = false) {
   return await triggerDailyTeluguGeneration(io, isManual);
 }
 
+/**
+ * 04:00 PM (16:00) Daily Evening Deep-Dive Telugu Video:
+ * Collects all daily Telugu news, selects the single heaviest story, generates a 4-5 minute
+ * original Telugu deep-dive video (no shorts), and posts immediately upon completion.
+ */
+async function triggerEveningTeluguDeepDive(io, isManual = false) {
+  const dateStr = new Date().toLocaleDateString("te-IN", {
+    month: "short",
+    day: "numeric",
+    year: "numeric"
+  });
+  const videoTitle = `ప్రత్యేక కథనం: నేటి ప్రధాన తెలుగు వార్త పూర్తి విశ్లేషణ - ${dateStr}`;
+
+  console.log(`[Scheduler] 🌆 Starting 4:00 PM Evening Telugu Deep-Dive Video: "${videoTitle}"`);
+
+  try {
+    const newVideo = new Video({
+      title: videoTitle,
+      subject: "telugu news",
+      language: "telugu",
+      status: "Pending",
+      progress: 0,
+      script: "",
+      logs: `Auto-scheduled 4:00 PM Evening Telugu Deep-Dive Special Report (4-5 min). Initializing pipeline...`,
+      videoType: "telugu_deep_dive",
+      customPrompt: "ఈరోజు వచ్చిన తెలుగు వార్తలన్నింటిలో అత్యంత ప్రధానమైన ఒకే ఒక పెద్ద వార్తను ఎంచుకొని 4 నుండి 5 నిమిషాల పూర్తి లోతైన విశ్లేషణతో స్వచ్ఛమైన తెలుగులో స్క్రిప్ట్ రాయండి.",
+      useMusic: true,
+      useSubtitles: false,
+      generateShorts: false,
+      factsCount: 6,
+      isAutomated: true
+    });
+
+    await newVideo.save();
+
+    await videoQueue.startJob(newVideo, io).catch((err) => {
+      console.error("[Scheduler] Error running Evening Telugu Deep-Dive job:", err);
+    });
+
+    return {
+      success: true,
+      videoId: newVideo._id,
+      title: videoTitle,
+      videoType: "telugu_deep_dive",
+      language: "telugu"
+    };
+  } catch (err) {
+    console.error("[Scheduler] Failed to create Evening Telugu Deep-Dive video record:", err);
+    return { success: false, error: err.message };
+  }
+}
+
 
 /**
  * Compute start of "today" (00:00:00) in the configured schedule timezone (default: Asia/Kolkata).
@@ -424,6 +476,7 @@ function initScheduler(app) {
   const fullVideoCron = process.env.AUTO_PUBLISH_FULL_VIDEO_CRON || "30 5 * * *"; // 5:30 AM daily
   const short1Cron = process.env.AUTO_PUBLISH_SHORT_1_CRON || "0 9 * * *"; // 9:00 AM daily
   const short2Cron = process.env.AUTO_PUBLISH_SHORT_2_CRON || "0 14 * * *"; // 2:00 PM daily
+  const eveningTeluguCron = process.env.AUTO_EVENING_TELUGU_CRON || "0 16 * * *"; // 4:00 PM daily
   const short3Cron = process.env.AUTO_PUBLISH_SHORT_3_CRON || "0 18 * * *"; // 6:00 PM daily
 
   console.log(`[Scheduler] 🚀 Automated Daily Dual-Language Publishing Pipeline initialized! (Timezone: ${timezone})`);
@@ -431,6 +484,7 @@ function initScheduler(app) {
   console.log(`  ▶ Backup Check (${fullVideoCron}) → Retry any unposted full videos from today`);
   console.log(`  ▶ 09:00 AM (${short1Cron}) → Post Short #1 (1 Telugu + 1 English) on YouTube`);
   console.log(`  ▶ 02:00 PM (${short2Cron}) → Post Short #2 (1 Telugu + 1 English) on YouTube`);
+  console.log(`  ▶ 04:00 PM (${eveningTeluguCron}) → Generate 4-5 Min Telugu Deep-Dive Video & Post Immediately on Completion`);
   console.log(`  ▶ 06:00 PM (${short3Cron}) → Post Short #3 (1 Telugu + 1 English) on YouTube`);
 
   const io = app.get("io");
@@ -471,7 +525,16 @@ function initScheduler(app) {
     activeCronTasks.push(taskShort2);
   }
 
-  // 5. 06:00 PM (18:00) Short #3 YouTube Publish
+  // 5. 04:00 PM (16:00) Evening 4-5 Min Telugu Deep-Dive Video (auto-posts immediately on completion)
+  if (cron.validate(eveningTeluguCron)) {
+    const taskEveningTelugu = cron.schedule(eveningTeluguCron, async () => {
+      console.log(`[Scheduler] 🔔 4:00 PM trigger fired! Generating 4-5 min Telugu Deep-Dive Special Report...`);
+      await triggerEveningTeluguDeepDive(io, false);
+    }, { timezone });
+    activeCronTasks.push(taskEveningTelugu);
+  }
+
+  // 6. 06:00 PM (18:00) Short #3 YouTube Publish
   if (cron.validate(short3Cron)) {
     const taskShort3 = cron.schedule(short3Cron, async () => {
       console.log(`[Scheduler] 🔔 6:00 PM trigger fired! Posting Short #3 to YouTube...`);
@@ -493,6 +556,7 @@ function getSchedulerStatus() {
       fullVideoPublish: { cron: process.env.AUTO_PUBLISH_FULL_VIDEO_CRON || "30 5 * * *", time: "05:30 AM", lastRun: lastPublishExecutionTime.fullVideo },
       short1Publish: { cron: process.env.AUTO_PUBLISH_SHORT_1_CRON || "0 9 * * *", time: "09:00 AM", lastRun: lastPublishExecutionTime.short1 },
       short2Publish: { cron: process.env.AUTO_PUBLISH_SHORT_2_CRON || "0 14 * * *", time: "02:00 PM", lastRun: lastPublishExecutionTime.short2 },
+      eveningTeluguDeepDive: { cron: process.env.AUTO_EVENING_TELUGU_CRON || "0 16 * * *", time: "04:00 PM", lastRun: null },
       short3Publish: { cron: process.env.AUTO_PUBLISH_SHORT_3_CRON || "0 18 * * *", time: "06:00 PM", lastRun: lastPublishExecutionTime.short3 }
     },
     rotation: TOPIC_ROTATION.map((t) => t.videoType)
@@ -504,6 +568,7 @@ module.exports = {
   triggerDailyGeneration,
   triggerDailyTeluguGeneration,
   triggerDailyEnglishGeneration,
+  triggerEveningTeluguDeepDive,
   publishDailyFullVideo,
   publishDailyShort,
   getNextTopic,
