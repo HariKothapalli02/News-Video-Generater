@@ -1,0 +1,1 @@
+ssh -i "bytewire-video-generator.pem" ubuntu@ec2-3-25-196-104.ap-southeast-2.compute.amazonaws.com
