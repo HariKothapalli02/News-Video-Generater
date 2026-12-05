@@ -64,8 +64,10 @@ def search_pexels_videos(query, count=3):
         if not videos:
             return []
 
-        # Shuffle candidates slightly to avoid identical repetition across similar queries
-        random.shuffle(videos)
+        # Keep top 5 most relevant videos at the front (shuffle only within top 5 for variety without losing context)
+        top_n = videos[:5]
+        random.shuffle(top_n)
+        videos = top_n + videos[5:]
 
         links = []
         for video in videos:
@@ -267,57 +269,65 @@ def clean_filename(text):
     return re.sub(r"[^a-zA-Z0-9_-]", "_", text.lower())[:40]
 
 
-def get_scene_clip_paths(query, scene_index, clips_dir, keyword="", video_subject=""):
+def _clean_english_query(text):
+    """Strips non-ASCII characters (Telugu/Hindi script) and generic noise words for Pexels search."""
+    if not text:
+        return ""
+    ascii_only = re.sub(r"[^\x00-\x7F]+", " ", str(text))
+    ascii_only = re.sub(r"[^a-zA-Z0-9\s]", " ", ascii_only)
+    noise = {"telugu", "hindi", "english", "india", "general", "news", "breaking", "trending", "fact", "story"}
+    tokens = [w.lower() for w in ascii_only.split() if len(w) > 1 and w.lower() not in noise]
+    return " ".join(tokens).strip()
+
+
+def get_scene_clip_paths(query, scene_index, clips_dir, keyword="", video_subject="", fallback_query=""):
     """
-    Downloads exactly 3 distinct high quality clips for each scene
-    using multi-tier queries to ensure relevant, dynamic visual variety.
-    Guarantees 3 broadcast-grade clips even if Pexels API key is invalid.
+    Downloads 3 distinct high-quality clips for each scene matching the exact visual context.
+    Never pollutes Pexels queries with non-ASCII Telugu/Hindi words or 'telugu news'.
     """
-    time.sleep(0.3)
+    time.sleep(0.25)
     os.makedirs(clips_dir, exist_ok=True)
-    
-    primary_query = f"{video_subject} {keyword}".strip() if keyword else f"{video_subject} {query}".strip()
-    secondary_query = f"{query}".strip()
-    subject_query = f"{video_subject}".strip()
+
+    clean_q = re.sub(r"[^\x00-\x7F]+", " ", str(query or "")).strip()
+    clean_q = re.sub(r"\s+", " ", clean_q)
+    clean_fb_q = _clean_english_query(fallback_query)
+    clean_kw = _clean_english_query(keyword)
+    clean_subj = _clean_english_query(video_subject)
+
+    # Short 2-word core of primary query as secondary fallback
+    q_words = [w for w in clean_q.split() if len(w) > 2]
+    short_q = " ".join(q_words[:2]) if len(q_words) > 2 else ""
+
+    candidate_queries = []
+    for cand in [clean_q, clean_fb_q, short_q, clean_kw, clean_subj]:
+        if cand and cand not in candidate_queries:
+            candidate_queries.append(cand)
 
     all_links = []
 
-    # 1. Primary Query
-    print(f"Searching primary clips for query: '{primary_query}'")
-    links_1 = search_pexels_videos(primary_query, count=3)
-    for l in links_1:
-        if l not in all_links:
-            all_links.append(l)
-
-    # 2. Secondary Query if we need more clips
-    if len(all_links) < CLIPS_PER_SCENE and secondary_query and secondary_query != primary_query:
-        print(f"Searching secondary clips for query: '{secondary_query}'")
-        links_2 = search_pexels_videos(secondary_query, count=3)
-        for l in links_2:
+    for q_idx, q_str in enumerate(candidate_queries):
+        if len(all_links) >= CLIPS_PER_SCENE:
+            break
+        label = "primary" if q_idx == 0 else f"tier-{q_idx + 1}"
+        print(f"Searching {label} clips for query: '{q_str}'")
+        found_links = search_pexels_videos(q_str, count=CLIPS_PER_SCENE - len(all_links))
+        for l in found_links:
             if l not in all_links:
                 all_links.append(l)
 
-    # 3. Subject Query if we need more clips
-    if len(all_links) < CLIPS_PER_SCENE and subject_query:
-        print(f"Searching subject clips for query: '{subject_query}'")
-        links_3 = search_pexels_videos(subject_query, count=3)
-        for l in links_3:
-            if l not in all_links:
-                all_links.append(l)
-
-    # 4. Cinematic Fallback Queries if still under 3 clips
+    # Cinematic General News Fallback Queries if still under 3 clips
     if len(all_links) < CLIPS_PER_SCENE:
         fallbacks = [
-            "technology news documentary",
-            "modern artificial intelligence lab",
-            "digital cyber futuristic network",
-            "global data center servers",
-            "high tech corporate broadcast"
+            "news studio broadcast",
+            "city street traffic aerial",
+            "government building architecture",
+            "people walking city street",
+            "newspaper journalism desk"
         ]
         random.shuffle(fallbacks)
         for fb in fallbacks:
             print(f"Querying fallback clips: '{fb}'")
-            links_fb = search_pexels_videos(fb, count=3)
+            links_fb = search_pexels_videos(fb, count=CLIPS_PER_SCENE - len(all_links))
             for l in links_fb:
                 if l not in all_links:
                     all_links.append(l)

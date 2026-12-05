@@ -289,24 +289,22 @@ def create_youtube_thumbnail(
     facts=None,
     subject="telugu_news",
     video_path=None,
-    intro_offset=0.0
+    intro_offset=0.0,
+    language=""
 ):
     """
-    Generates a viral, high-CTR YouTube News Thumbnail:
-    1. Gathers high-res news visual (video frame or Pexels broadcast news photos).
-    2. Applies cinematic contrast & saturation enhancements.
-    3. Renders guaranteed Telugu fonts (Noto Sans Telugu) - NO TOFU SQUARES.
-    4. Displays high-CTR elements:
-       - '🔴 బ్రేకింగ్ న్యూస్' pill badge with glowing border.
-       - '⚡ లైవ్ అప్‌డేట్స్ | BYTEWIRE' glass brand tag.
-       - High-contrast 2-line Telugu headline with vibrant golden yellow (#FFE600) hook + white story title.
-       - Drop shadow + thick black outline for maximum mobile readability.
-       - Golden-bordered '🔥 టాప్ 10 ముఖ్యాంశాలు • నేటి తాజా వార్తలు' highlights pill.
-       - Bottom red & yellow breaking news ticker accent line.
-    5. Saves directly to output_path.
+    Generates a viral, high-CTR YouTube News Thumbnail (1280x720 PNG < 1.9MB)
+    with language-aware Telugu or English styling, vector LIVE indicator (no tofu boxes),
+    auto-fitted headlines, and high-contrast gradient overlays.
     """
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     facts = facts or []
+
+    is_telugu = (
+        str(language).lower() == "telugu"
+        or "telugu" in str(subject).lower()
+        or bool(re.search(r"[\u0C00-\u0C7F]", f"{title} {hook_text}"))
+    )
 
     # 1. Determine English visual search query (never search Telugu words on Pexels/Wikimedia)
     primary_query = ""
@@ -379,136 +377,144 @@ def create_youtube_thumbnail(
     base_image = Image.alpha_composite(base_image.convert("RGBA"), overlay)
     draw = ImageDraw.Draw(base_image)
 
-    # 6. Top Left Pill Badge: "🔴 బ్రేకింగ్ న్యూస్ | LIVE"
+    # 6. Top Left Pill Badge with drawn glowing LIVE dot (zero emoji tofu boxes!)
     badge_x = 55
-    badge_y = 50
-    badge_font = get_best_font(26, bold=True, for_telugu=True)
-    badge_text = "🔴 బ్రేకింగ్ న్యూస్"
+    badge_y = 46
+    badge_font = get_best_font(26, bold=True, for_telugu=is_telugu)
+    badge_text = "బ్రేకింగ్ న్యూస్" if is_telugu else "BREAKING NEWS"
     try:
         b_box = badge_font.getbbox(badge_text)
         b_w, b_h = b_box[2] - b_box[0], b_box[3] - b_box[1]
     except Exception:
-        b_w, b_h = 250, 32
+        b_w, b_h = 240, 32
 
     pad_x, pad_y = 22, 10
+    dot_space = 26
     draw_rounded_pill(
         draw,
-        (badge_x, badge_y, badge_x + b_w + pad_x * 2, badge_y + b_h + pad_y * 2 + 6),
-        fill_color=(220, 38, 38, 245),  # Vibrant breaking news red
-        border_color=(254, 202, 202, 200),
+        (badge_x, badge_y, badge_x + dot_space + b_w + pad_x * 2, badge_y + b_h + pad_y * 2 + 6),
+        fill_color=(220, 38, 38, 248),
+        border_color=(254, 202, 202, 220),
         border_width=2,
         radius=14
     )
-    draw.text((badge_x + pad_x, badge_y + pad_y), badge_text, fill=(255, 255, 255, 255), font=badge_font)
+    # Drawn crisp white/glowing live indicator circle
+    dot_cx = badge_x + pad_x + 7
+    dot_cy = badge_y + (b_h + pad_y * 2 + 6) // 2
+    draw.ellipse([(dot_cx - 8, dot_cy - 8), (dot_cx + 8, dot_cy + 8)], fill=(255, 255, 255, 255))
+    draw.ellipse([(dot_cx - 4, dot_cy - 4), (dot_cx + 4, dot_cy + 4)], fill=(255, 230, 0, 255))
+    draw.text((badge_x + pad_x + dot_space, badge_y + pad_y), badge_text, fill=(255, 255, 255, 255), font=badge_font)
 
-    # 7. Top Right Brand Pill: "BYTEWIRE NEWS"
-    brand_text = "BYTEWIRE NEWS • LIVE"
+    # 7. Top Right High-CTR Brand & TOP 10 Pill
+    brand_text = "TOP 10 • BYTEWIRE LIVE"
     brand_font = get_best_font(20, bold=True, for_telugu=False)
     try:
         br_box = brand_font.getbbox(brand_text)
         br_w, br_h = br_box[2] - br_box[0], br_box[3] - br_box[1]
     except Exception:
-        br_w, br_h = 200, 24
+        br_w, br_h = 240, 24
 
     br_x = THUMB_WIDTH - 55 - br_w - pad_x * 2
     draw_rounded_pill(
         draw,
         (br_x, badge_y, br_x + br_w + pad_x * 2, badge_y + br_h + pad_y * 2 + 6),
-        fill_color=(15, 23, 42, 220),  # Dark navy glass
-        border_color=(234, 179, 8, 190),  # Gold rim
-        border_width=1.5,
+        fill_color=(15, 23, 42, 230),
+        border_color=(234, 179, 8, 220),
+        border_width=2,
         radius=14
     )
     draw.text((br_x + pad_x, badge_y + pad_y + 2), brand_text, fill=(254, 240, 138, 255), font=brand_font)
 
-    # 8. High-CTR Telugu Headline Construction
-    # Line 1: Punchy curiosity hook (e.g., "సంచలన వార్త!", "బిగ్ బ్రేకింగ్!")
-    # Line 2: Story topic / detail
+    # 8. High-CTR Headline Construction (2 punchy lines, stripped of emojis that render as boxes)
+    def _strip_emojis(s):
+        return re.sub(r"[\U00010000-\U0010ffff\u2600-\u27BF]+", "", str(s or "")).strip()
+
     lines = []
-    clean_hook = (hook_text or "").replace("*", "").strip()
+    clean_hook = _strip_emojis((hook_text or "").replace("*", "").strip())
 
     if clean_hook and len(clean_hook) > 1:
         lines.append(clean_hook)
         if facts and len(facts) > 0:
-            top_title = facts[0].get("title", "").replace("*", "").strip()
-            # Clean title words
+            top_title = _strip_emojis(facts[0].get("title", "").replace("*", "").strip())
             t_words = [w for w in top_title.split() if len(w) > 1]
             if len(t_words) > 0:
                 lines.append(" ".join(t_words[:4]))
     elif facts and len(facts) > 0:
-        top_title = facts[0].get("title", "").replace("*", "").strip()
+        top_title = _strip_emojis(facts[0].get("title", "").replace("*", "").strip())
         w_list = [w for w in top_title.split() if len(w) > 1]
         if len(w_list) >= 4:
             lines = [" ".join(w_list[:3]), " ".join(w_list[3:6])]
         elif len(w_list) > 0:
-            lines = [" ".join(w_list), "సంచలన బ్రేకింగ్!"]
+            lines = [" ".join(w_list), "సంచలన బ్రేకింగ్!" if is_telugu else "BIG BREAKING UPDATE!"]
         else:
-            lines = ["నేటి ముఖ్య వార్తలు", "టాప్ 10 ముఖ్యాంశాలు"]
+            lines = ["నేటి ముఖ్య వార్తలు", "టాప్ 10 ముఖ్యాంశాలు"] if is_telugu else ["TODAY'S TOP 10", "BREAKING NEWS"]
     else:
-        lines = ["బ్రేకింగ్ న్యూస్:", "టాప్ 10 తాజా వార్తలు"]
+        lines = ["బ్రేకింగ్ న్యూస్:", "టాప్ 10 తాజా వార్తలు"] if is_telugu else ["BREAKING NEWS:", "TOP 10 STORIES TODAY"]
 
-    lines = lines[:2]  # Keep to 2 massive punchy lines for maximum mobile CTR
+    lines = [ln for ln in lines[:2] if ln]
 
-    # 9. Render Main Headline with Heavy Outline & Glow
-    head_font_size = 66
-    head_font = get_best_font(head_font_size, bold=True, for_telugu=True)
-
-    text_start_y = 160
-    line_spacing = head_font_size + 24
+    # 9. Render Main Headline with Auto-Fit Font Size, Heavy Outline & Contrast Ribbon
+    text_start_y = 155
+    curr_y = text_start_y
+    max_text_w = THUMB_WIDTH - 130
 
     for idx, line_text in enumerate(lines):
-        curr_y = text_start_y + (idx * line_spacing)
         curr_x = 55
+        # Auto-fit font size so headline NEVER overflows off-screen
+        chosen_size = 70 if idx == 0 else 60
+        head_font = get_best_font(chosen_size, bold=True, for_telugu=is_telugu)
+        for try_size in [chosen_size, 58, 50, 44, 38]:
+            test_font = get_best_font(try_size, bold=True, for_telugu=is_telugu)
+            try:
+                lb = test_font.getbbox(line_text)
+                lw = lb[2] - lb[0]
+                lh = lb[3] - lb[1]
+            except Exception:
+                lw, lh = 600, try_size
+            head_font = test_font
+            chosen_size = try_size
+            if lw <= max_text_w:
+                break
 
-        # Measure text width
-        try:
-            line_box = head_font.getbbox(line_text)
-            lw = line_box[2] - line_box[0]
-            lh = line_box[3] - line_box[1]
-        except Exception:
-            lw, lh = 600, head_font_size
-
-        # Draw dark backing ribbon for 100% legibility on any image
-        ribbon_bg = (10, 15, 28, 220) if idx == 0 else (15, 23, 42, 210)
-        ribbon_border = (234, 179, 8, 200) if idx == 0 else (220, 38, 38, 180)
+        ribbon_bg = (10, 15, 28, 228) if idx == 0 else (15, 23, 42, 220)
+        ribbon_border = (234, 179, 8, 230) if idx == 0 else (220, 38, 38, 210)
         draw_rounded_pill(
             draw,
-            (curr_x - 12, curr_y - 6, curr_x + lw + 24, curr_y + lh + 18),
+            (curr_x - 12, curr_y - 6, min(THUMB_WIDTH - 40, curr_x + lw + 26), curr_y + lh + 20),
             fill_color=ribbon_bg,
             border_color=ribbon_border,
             border_width=2,
             radius=12
         )
 
-        # Line 1 in Golden Yellow (#FFE600) for intense CTR curiosity; Line 2 in Crisp White (#FFFFFF)
         text_color = (255, 230, 0, 255) if idx == 0 else (255, 255, 255, 255)
 
-        # 4px drop shadow + 3px outline
         for dx, dy in [(-3, 0), (3, 0), (0, -3), (0, 3), (-2, -2), (2, 2), (-2, 2), (2, -2)]:
             draw.text((curr_x + dx, curr_y + dy), line_text, fill=(0, 0, 0, 255), font=head_font)
         draw.text((curr_x + 4, curr_y + 4), line_text, fill=(0, 0, 0, 240), font=head_font)
-        # Main text
         draw.text((curr_x, curr_y), line_text, fill=text_color, font=head_font)
 
-    # 10. Sub-headline Viral Highlights Banner: "🔥 టాప్ 10 ముఖ్యాంశాలు • నేటి తాజా వార్తలు"
-    sub_y = text_start_y + (len(lines) * line_spacing) + 26
-    sub_font = get_best_font(28, bold=True, for_telugu=True)
-    sub_text = "🔥 టాప్ 10 ముఖ్యాంశాలు • నేటి తాజా వార్తలు"
+        curr_y += lh + 42
+
+    # 10. Sub-headline Viral Highlights Banner (language-aware, no emoji tofu)
+    sub_y = max(curr_y + 18, 430)
+    sub_font = get_best_font(28, bold=True, for_telugu=is_telugu)
+    sub_text = "టాప్ 10 ముఖ్యాంశాలు  |  నేటి తాజా వార్తలు" if is_telugu else "TOP 10 STORIES  |  TODAY'S HEADLINES"
     try:
         s_box = sub_font.getbbox(sub_text)
         s_w, s_h = s_box[2] - s_box[0], s_box[3] - s_box[1]
     except Exception:
-        s_w, s_h = 420, 32
+        s_w, s_h = 460, 32
 
     draw_rounded_pill(
         draw,
-        (55, sub_y, 55 + s_w + 36, sub_y + s_h + 22),
-        fill_color=(15, 23, 42, 235),
-        border_color=(234, 179, 8, 230),  # Yellow amber accent
+        (55, sub_y, 55 + s_w + 42, sub_y + s_h + 24),
+        fill_color=(15, 23, 42, 240),
+        border_color=(234, 179, 8, 240),
         border_width=2,
         radius=12
     )
-    draw.text((72, sub_y + 8), sub_text, fill=(254, 240, 138, 255), font=sub_font)
+    draw.text((76, sub_y + 9), sub_text, fill=(254, 240, 138, 255), font=sub_font)
 
     # 11. Bottom Breaking News Accent Line (8px Red & Yellow Strip)
     draw.rectangle([(0, THUMB_HEIGHT - 10), (int(THUMB_WIDTH * 0.6), THUMB_HEIGHT)], fill=(220, 38, 38, 255))

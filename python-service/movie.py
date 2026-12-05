@@ -245,14 +245,65 @@ def render_single_scene_to_file(paths, duration, output_path):
     return output_path
 
 
-def match_scenes_to_audio(scenes, audio_words, audio_duration):
+def match_scenes_to_audio(scenes, audio_words, audio_duration, fact_timings=None):
     """
-    Synchronizes scene timings strictly to the chronological audio transcription.
-    Preserves all scenes in their exact sequence, matching words spoken by the narrator.
+    Synchronizes scene timings strictly to the chronological audio narration.
+    If ground-truth fact_timings (from TTS) and scene fact_index are present, aligns
+    each Fact's visual scenes strictly within that Fact's exact spoken time window.
     """
     total_scenes = len(scenes)
     if total_scenes == 0:
         return []
+
+    # Priority 1: Exact Fact-Window Alignment (guarantees 100% visual-to-story sync in Telugu & English)
+    if fact_timings and any(s.get("fact_index", 0) > 0 for s in scenes):
+        timing_by_fact = {int(ft["factIndex"]): ft for ft in fact_timings if "factIndex" in ft}
+        grouped = {}
+        for idx, sc in enumerate(scenes):
+            f_idx = int(sc.get("fact_index", 0) or 1)
+            grouped.setdefault(f_idx, []).append((idx, sc))
+
+        ordered_facts = sorted(grouped.keys())
+        timeline = [None] * total_scenes
+        prev_end = 0.0
+
+        for pos, f_idx in enumerate(ordered_facts):
+            items = grouped[f_idx]
+            ft = timing_by_fact.get(f_idx)
+            if ft:
+                win_start = prev_end if pos == 0 else max(prev_end, float(ft["startTime"]))
+                if pos < len(ordered_facts) - 1:
+                    next_ft = timing_by_fact.get(ordered_facts[pos + 1])
+                    win_end = float(next_ft["startTime"]) if next_ft else float(ft["endTime"])
+                else:
+                    win_end = audio_duration
+            else:
+                # Proportional fallback if a fact index is missing from timings
+                remaining_facts = max(1, len(ordered_facts) - pos)
+                win_start = prev_end
+                win_end = win_start + (audio_duration - win_start) / remaining_facts
+
+            win_end = max(win_start + 1.0, min(audio_duration, win_end))
+            step = (win_end - win_start) / len(items)
+            for k, (orig_idx, sc) in enumerate(items):
+                s_start = win_start + k * step
+                s_end = win_start + (k + 1) * step if k < len(items) - 1 else win_end
+                timeline[orig_idx] = {
+                    **sc,
+                    "start": round(s_start, 3),
+                    "end": round(s_end, 3),
+                    "duration": round(max(0.5, s_end - s_start), 3)
+                }
+            prev_end = win_end
+
+        timeline = [t for t in timeline if t is not None]
+        if timeline:
+            timeline[0]["start"] = 0.0
+            timeline[0]["duration"] = round(timeline[0]["end"], 3)
+            timeline[-1]["end"] = audio_duration
+            timeline[-1]["duration"] = round(audio_duration - timeline[-1]["start"], 3)
+            print(f"[LOG] Scene timeline aligned by exact Fact windows: {len(timeline)} scenes over {audio_duration:.2f}s.")
+            return timeline
 
     word_index = 0
     matched_anchors = []
@@ -851,7 +902,8 @@ def compile_video(
             scene_index=idx + 1,
             clips_dir=clips_dir,
             keyword=keyword,
-            video_subject=video_subject
+            video_subject=video_subject,
+            fallback_query=scene.get("fallback_query", "")
         )
 
         # Render this scene to isolated MP4 file

@@ -419,30 +419,39 @@ NEWS STORIES:
     return raw_script
 
 
-def generate_scene_plan(script, max_scenes=35):
+def generate_scene_plan(script, max_scenes=30):
     prompt = f"""
-You are a professional faceless YouTube video editor.
-Analyze this script and create a cinematic background video plan.
+You are a professional faceless YouTube news video editor.
+Analyze this script (which may be in Telugu, Hindi, or English with Fact 1 through Fact 10) and create a context-accurate cinematic background video plan.
 
 Return ONLY a valid JSON object.
 
 The JSON object must have exactly two keys:
-1. "video_context": A short summary (1 sentence, 5-10 words) of the overarching theme/context of the entire video (e.g. "futuristic technology and artificial intelligence in daily life").
-2. "scenes": An array of scene objects.
+1. "video_context": A short summary (1 sentence, 5-10 words in English) of the overarching theme of the entire video.
+2. "scenes": An array of scene objects (2 to 3 visual scenes per Fact, strictly ordered from Fact 1 to Fact 10).
 
 Each scene object in the "scenes" array must contain:
+- fact_index: integer (1 to 10) indicating which Fact/Story this scene visually illustrates (use 1 for intro/Fact 1, 10 for Fact 10/outro)
 - scene_text: short script portion in its original language
-- keyword: one important word from the script that is likely spoken in the audio
-- search_query: best Pexels video query, 2 to 5 concrete visual words in English
-- scene_context: a short description of the context/action happening in this specific scene (3 to 8 words in English)
+- keyword: one important English or transliterated keyword representing the core subject
+- search_query: best Pexels stock video query, 2 to 4 CONCRETE VISUAL WORDS STRICTLY IN ENGLISH (ASCII only, NEVER Telugu/Hindi script!)
+- fallback_query: broader 2-word English visual query if search_query has few results (e.g. "city traffic", "government building", "hospital doctor")
+- scene_context: a short description of the visual action in English (3 to 8 words)
 - mood: cinematic / dramatic / tech / finance / emotional / news / documentary
 
-Rules:
+CRITICAL RULES FOR HIGH-RELEVANCE TELUGU/ENGLISH VISUALS:
+- Understand the meaning of every Telugu/English Fact deeply!
+- Translate the real-world topic into concrete, filmable English Pexels queries:
+  * Government/Politics/Assembly/Election -> "indian parliament building", "politician speech podium", "government office"
+  * Rain/Flood/Cyclone/Weather -> "heavy rain storm street", "flooded city road", "dark storm clouds"
+  * Police/Crime/Court -> "police car night siren", "courtroom gavel judge", "security camera"
+  * Economy/Gold/Fuel/Bank/Stock -> "gold bullion bars", "stock market screen", "gas station fuel", "indian currency money"
+  * Tech/AI/Cyber/Space -> "computer server room", "microchip circuit board", "rocket launch space"
+  * Health/Hospital/Medicine -> "hospital doctor medical", "laboratory test tubes"
+  * Education/Students/Exams -> "university students classroom", "writing exam paper"
+  * Sports/Cricket -> "cricket stadium match", "sports crowd cheering"
+- NEVER put words like "telugu", "news", "breaking", "fact", or non-English characters inside search_query!
 - Maximum {max_scenes} scenes.
-- Use concrete visual Pexels queries in English (e.g., "parliament building", "courtroom gavel", "AI data center", "space satellite", "smart city traffic", "stock market graph").
-- Avoid abstract searches like "success", "future", "growth", "news".
-- keyword must be a key word spoken in that scene's audio.
-- Do NOT create captions or text overlays.
 - Return JSON only. No markdown. No explanation.
 
 SCRIPT:
@@ -456,21 +465,38 @@ SCRIPT:
         data = json.loads(cleaned)
     except Exception as e:
         print("[LOG] Failed to parse JSON scene plan, falling back to local text processing:", e)
-        data = {"video_context": "news broadcast", "scenes": []}
+        data = {"video_context": "breaking news broadcast", "scenes": []}
 
     scenes = data.get("scenes", [])
-    video_context = data.get("video_context", "cinematic compilation")
+    video_context = data.get("video_context", "cinematic news compilation")
 
     final_scenes = []
     for scene in scenes:
-        if scene.get("search_query"):
-            final_scenes.append({
-                "scene_text": str(scene.get("scene_text", "")),
-                "keyword": re.sub(r"[^a-zA-Z0-9\u0900-\u097F\u0C00-\u0C7F]", "", str(scene.get("keyword", ""))).lower().strip(),
-                "search_query": str(scene.get("search_query", "cinematic background")).lower().strip(),
-                "scene_context": str(scene.get("scene_context", "")).strip(),
-                "mood": str(scene.get("mood", "cinematic")).strip()
-            })
+        raw_q = str(scene.get("search_query", "")).strip()
+        # Strip any non-ASCII characters so Pexels always gets pure English queries
+        ascii_q = re.sub(r"[^\x00-\x7F]+", " ", raw_q).strip()
+        ascii_q = re.sub(r"\s+", " ", ascii_q)
+        if not ascii_q:
+            ascii_q = "breaking news broadcast studio"
+
+        raw_fb = str(scene.get("fallback_query", "")).strip()
+        ascii_fb = re.sub(r"[^\x00-\x7F]+", " ", raw_fb).strip()
+        ascii_fb = re.sub(r"\s+", " ", ascii_fb)
+
+        try:
+            f_idx = int(scene.get("fact_index", 0))
+        except Exception:
+            f_idx = 0
+
+        final_scenes.append({
+            "fact_index": f_idx,
+            "scene_text": str(scene.get("scene_text", "")),
+            "keyword": re.sub(r"[^a-zA-Z0-9\u0900-\u097F\u0C00-\u0C7F]", "", str(scene.get("keyword", ""))).lower().strip(),
+            "search_query": ascii_q.lower(),
+            "fallback_query": ascii_fb.lower() if ascii_fb else "",
+            "scene_context": str(scene.get("scene_context", "")).strip(),
+            "mood": str(scene.get("mood", "news")).strip()
+        })
 
     return {
         "video_context": video_context,

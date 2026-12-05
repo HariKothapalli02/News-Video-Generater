@@ -96,8 +96,9 @@ def parse_script_into_audio_segments(text):
         if not line:
             continue
         
-        # Check if this line marks a new section
-        fact_match = re.match(r"^Fact\s+(\d+)", line, re.IGNORECASE)
+        # Check if this line marks a new section (handles "Fact 1", "**Fact 1**", "Story 1", "వార్త 1")
+        clean_line_check = line.strip("*#[] ")
+        fact_match = re.match(r"^(?:Fact|FACT|Story|STORY|వార్త|స్టోరీ)\s+(\d+)[\s:\-\.]*", clean_line_check, re.IGNORECASE)
         if fact_match:
             if current_fact_num is not None:
                 segments.append({
@@ -147,59 +148,47 @@ def parse_script_into_audio_segments(text):
     }
 
 
-def generate_telugu_edge_tts(text, output_file):
-    """
-    Synthesizes Telugu news voiceover via Microsoft Edge-TTS with high-pitch male anchor voice:
-    - Voice: te-IN-MohanNeural
-    - Pitch: +25Hz (sharp, alert, high-energy breaking news tone)
-    - Rate: +5% (crisp news broadcast cadence)
-    - Fallback: Google Free Telugu TTS if Edge-TTS is temporarily unreachable
-    """
+def _save_fact_timings(output_file, timings):
+    """Saves exact ground-truth fact audio timestamps alongside voice.wav."""
+    if not timings:
+        return
+    try:
+        import json
+        timings_path = os.path.join(os.path.dirname(os.path.abspath(output_file)), "fact_timings.json")
+        with open(timings_path, "w", encoding="utf-8") as f:
+            json.dump(timings, f, indent=2, ensure_ascii=False)
+        print(f"[TTS] Saved exact ground-truth fact timings ({len(timings)} facts) -> {timings_path}")
+    except Exception as e:
+        print(f"[TTS Warning] Could not save fact_timings.json: {e}")
+
+
+def _synth_telugu_segment(segment_text, mp3_path):
+    """Synthesizes a single Telugu segment with Edge-TTS (with Google TTS fallback)."""
     import asyncio
-    import subprocess
-    import shutil
     import urllib.request
     import urllib.parse
 
-    parsed = parse_script_into_audio_segments(text)
-    temp_dir = os.path.dirname(os.path.abspath(output_file))
-    temp_mp3 = os.path.join(temp_dir, "temp_telugu_edge.mp3")
-
-    spoken_parts = []
-    if parsed["header"]:
-        spoken_parts.append(parsed["header"])
-    for f in parsed["facts"]:
-        spoken_parts.append(f"Fact {f['num']}. {f['title']}. {f['content']}")
-    if parsed["outro"]:
-        spoken_parts.append(parsed["outro"])
-
-    full_spoken_text = "\n\n".join(spoken_parts) if spoken_parts else text
-
-    print(f"[TTS] Synthesizing Telugu News with Microsoft Edge-TTS (te-IN-MohanNeural, Pitch: +25Hz, Rate: +5%)...")
-
-    edge_succeeded = False
+    edge_ok = False
     try:
         import edge_tts
 
         async def _run_edge():
             communicate = edge_tts.Communicate(
-                text=full_spoken_text,
+                text=segment_text,
                 voice="te-IN-MohanNeural",
                 pitch="+25Hz",
                 rate="+5%"
             )
-            await communicate.save(temp_mp3)
+            await communicate.save(mp3_path)
 
         asyncio.run(_run_edge())
-        if os.path.exists(temp_mp3) and os.path.getsize(temp_mp3) > 1000:
-            edge_succeeded = True
-            print(f"[TTS] Edge-TTS Telugu synthesis completed ({os.path.getsize(temp_mp3) / 1024:.1f} KB).")
+        if os.path.exists(mp3_path) and os.path.getsize(mp3_path) > 300:
+            edge_ok = True
     except Exception as e:
-        print(f"[TTS Warning] Microsoft Edge-TTS error ({e}). Switching to Google Telugu TTS engine fallback...")
+        print(f"[TTS Warning] Edge-TTS segment error ({e}). Using Google TTS fallback...")
 
-    if not edge_succeeded:
-        # Fallback to Google Free Telugu TTS
-        chunks = [full_spoken_text[i:i + 170] for i in range(0, len(full_spoken_text), 170)]
+    if not edge_ok:
+        chunks = [segment_text[i:i + 170] for i in range(0, len(segment_text), 170)]
         combined_audio = bytearray()
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36"}
         for chunk in chunks:
@@ -213,29 +202,106 @@ def generate_telugu_edge_tts(text, output_file):
                     combined_audio.extend(resp.read())
             except Exception as ge:
                 print(f"[TTS Warning] Google chunk error: {ge}")
-        with open(temp_mp3, "wb") as f:
+        with open(mp3_path, "wb") as f:
             f.write(combined_audio)
-        print(f"[TTS] Google Telugu TTS fallback completed ({os.path.getsize(temp_mp3) / 1024:.1f} KB).")
 
-    # Convert MP3 to standard broadcast 16-bit 48kHz stereo WAV for MoviePy/FFmpeg
+
+def generate_telugu_edge_tts(text, output_file):
+    """
+    Synthesizes Telugu news voiceover segment-by-segment via Microsoft Edge-TTS
+    (te-IN-MohanNeural, Pitch: +25Hz, Rate: +5%) so every single fact has 100% exact
+    measured startTime/endTime in fact_timings.json (zero Whisper drift, zero short crossing).
+    """
+    import subprocess
+    import shutil
+
+    parsed = parse_script_into_audio_segments(text)
+    temp_dir = os.path.dirname(os.path.abspath(output_file))
     ffmpeg_exe = shutil.which("ffmpeg") or "ffmpeg"
-    convert_cmd = [
-        ffmpeg_exe, "-y",
-        "-i", temp_mp3,
-        "-ar", "48000",
-        "-ac", "2",
-        "-c:a", "pcm_s16le",
-        output_file
-    ]
-    subprocess.run(convert_cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
-    if os.path.exists(temp_mp3):
-        try:
-            os.remove(temp_mp3)
-        except Exception:
-            pass
+    # Build ordered segments list
+    segments_to_speak = []
+    if parsed["facts"]:
+        if parsed["header"]:
+            segments_to_speak.append({"type": "header", "text": parsed["header"]})
+        for f in parsed["facts"]:
+            seg_str = f"వార్త {f['num']}. {f['title']}. {f['content']}".strip()
+            segments_to_speak.append({
+                "type": "fact",
+                "factIndex": f["num"],
+                "title": f["title"],
+                "description": f["content"],
+                "text": seg_str
+            })
+        if parsed["outro"]:
+            segments_to_speak.append({"type": "outro", "text": parsed["outro"]})
+    else:
+        segments_to_speak.append({"type": "full", "text": text})
 
-    print(f"[TTS] Broadcast WAV voiceover generated: {output_file} ({os.path.getsize(output_file) / 1024:.1f} KB)")
+    print(f"[TTS] Synthesizing Telugu News ({len(segments_to_speak)} exact segments) with Edge-TTS (te-IN-MohanNeural)...")
+
+    target_sr = 48000
+    target_ch = 2
+    target_sw = 2  # 16-bit pcm_s16le
+    gap_sec = 0.35
+    gap_frames = int(target_sr * gap_sec)
+    silence_bytes = b"\x00" * (gap_frames * target_ch * target_sw)
+
+    fact_timings = []
+    current_time = 0.0
+
+    with wave.open(output_file, "wb") as out_wav:
+        out_wav.setframerate(target_sr)
+        out_wav.setsampwidth(target_sw)
+        out_wav.setnchannels(target_ch)
+
+        for idx, seg in enumerate(segments_to_speak):
+            seg_mp3 = os.path.join(temp_dir, f"_tmp_te_{idx}.mp3")
+            seg_wav = os.path.join(temp_dir, f"_tmp_te_{idx}.wav")
+            try:
+                _synth_telugu_segment(seg["text"], seg_mp3)
+                subprocess.run([
+                    ffmpeg_exe, "-y", "-i", seg_mp3,
+                    "-ar", str(target_sr), "-ac", str(target_ch), "-c:a", "pcm_s16le",
+                    seg_wav
+                ], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+                with wave.open(seg_wav, "rb") as sw:
+                    frames = sw.readframes(sw.getnframes())
+                    seg_dur = sw.getnframes() / float(sw.getframerate())
+
+                seg_start = round(current_time, 3)
+                out_wav.writeframes(frames)
+                current_time += seg_dur
+                seg_end = round(current_time, 3)
+
+                if seg["type"] == "fact":
+                    fact_timings.append({
+                        "factIndex": seg["factIndex"],
+                        "title": seg["title"],
+                        "description": seg["description"],
+                        "startTime": seg_start,
+                        "endTime": seg_end,
+                        "duration": round(seg_end - seg_start, 3)
+                    })
+
+                if idx < len(segments_to_speak) - 1:
+                    out_wav.writeframes(silence_bytes)
+                    current_time += gap_sec
+            except Exception as seg_err:
+                print(f"[TTS Warning] Error synthesizing segment {idx}: {seg_err}")
+            finally:
+                for p in (seg_mp3, seg_wav):
+                    if os.path.exists(p):
+                        try:
+                            os.remove(p)
+                        except Exception:
+                            pass
+
+    if fact_timings:
+        _save_fact_timings(output_file, fact_timings)
+
+    print(f"[TTS] Broadcast WAV voiceover generated: {output_file} ({os.path.getsize(output_file) / 1024:.1f} KB, {current_time:.2f}s)")
     return output_file
 
 
@@ -256,9 +322,15 @@ def generate_audio(text, output_file, language="english"):
     sample_rate = None
     sample_width = None
     channels = None
+    total_frames_written = 0
+
+    def get_current_sec():
+        if not sample_rate:
+            return 0.0
+        return total_frames_written / float(sample_rate)
 
     def write_text(txt):
-        nonlocal wav_params_set, sample_rate, sample_width, channels
+        nonlocal wav_params_set, sample_rate, sample_width, channels, total_frames_written
         if not txt.strip():
             return
         print(f"[TTS] Synthesizing: {txt[:40]}...")
@@ -274,39 +346,54 @@ def generate_audio(text, output_file, language="english"):
                 
                 wav_params_set = True
                 
-            wav_file.writeframes(audio_chunk.audio_int16_bytes)
+            raw_bytes = audio_chunk.audio_int16_bytes
+            wav_file.writeframes(raw_bytes)
+            total_frames_written += len(raw_bytes) // (sample_width * channels)
 
     def write_silence(duration_sec=1.0):
+        nonlocal total_frames_written
         if not wav_params_set or sample_rate is None:
             return
         num_frames = int(sample_rate * duration_sec)
         silence_bytes = b'\x00' * (num_frames * sample_width * channels)
         wav_file.writeframes(silence_bytes)
+        total_frames_written += num_frames
 
     parsed = parse_script_into_audio_segments(text)
+    fact_timings = []
     
     with wav_file:
         if parsed["facts"]:
             # Speak Header
             if parsed["header"]:
                 write_text(parsed["header"])
-                write_silence(1.0)
+                write_silence(0.6)
                 
             # Speak Facts
             for fact in parsed["facts"]:
+                f_start = round(get_current_sec(), 3)
                 # Fact X label
                 write_text(f"Fact {fact['num']}")
-                write_silence(1.0)
+                write_silence(0.4)
                 
                 # Title
                 if fact["title"]:
                     write_text(fact["title"])
-                    write_silence(1.0)
+                    write_silence(0.4)
                     
                 # Content
                 if fact["content"]:
                     write_text(fact["content"])
-                    write_silence(1.0)
+                f_end = round(get_current_sec(), 3)
+                fact_timings.append({
+                    "factIndex": fact["num"],
+                    "title": fact["title"],
+                    "description": fact["content"],
+                    "startTime": f_start,
+                    "endTime": f_end,
+                    "duration": round(f_end - f_start, 3)
+                })
+                write_silence(0.5)
                     
             # Speak Outro
             if parsed["outro"]:
@@ -315,6 +402,9 @@ def generate_audio(text, output_file, language="english"):
             # Fallback to synthesizing the entire script at once (original behavior)
             print("[TTS Warning] Could not parse facts, falling back to full text synthesis.")
             write_text(text)
+
+    if fact_timings:
+        _save_fact_timings(output_file, fact_timings)
 
     print("Narration WAV file generated successfully.")
     try:
