@@ -903,7 +903,7 @@ def compile_video(
             clips_dir=clips_dir,
             keyword=keyword,
             video_subject=video_subject,
-            fallback_query=scene.get("fallback_query", "")
+            fallback_query=item.get("fallback_query", "")
         )
 
         # Render this scene to isolated MP4 file

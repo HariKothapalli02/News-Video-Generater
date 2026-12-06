@@ -571,6 +571,7 @@ module.exports = {
   triggerEveningTeluguDeepDive,
   publishDailyFullVideo,
   publishDailyShort,
+  getTodayStartInTimezone,
   getNextTopic,
   getSchedulerStatus
 };

@@ -161,8 +161,8 @@ class VideoQueue {
         await latestDoc.save();
         this.broadcastUpdate(latestDoc);
 
-        // Check if there are other jobs in queue despite failure
-        this.processNextInQueue();
+        // Even if Telugu fails, still chain to daily English generation (or next queued job)
+        await this.checkAndTriggerNextJob(latestDoc);
       }
 
       this.clearState();
@@ -251,18 +251,28 @@ class VideoQueue {
   async checkAndTriggerNextJob(latestDoc) {
     // Only the morning automated Telugu Top-10 news chains into the English Top-10 news
     if (latestDoc.isAutomated && latestDoc.language === "telugu" && latestDoc.videoType === "telugu_news") {
-      console.log(`[VideoQueue] 🎯 Telugu video completed! Automatically triggering English news generation next...`);
-      this.logsBuffer += `\n[SYSTEM] Telugu video completed! Starting English video generation pipeline...`;
-      latestDoc.logs = this.logsBuffer;
-      await latestDoc.save();
-      this.broadcastUpdate(latestDoc);
-
       try {
-        const { triggerDailyEnglishGeneration } = require("./scheduler");
-        setTimeout(async () => {
-          await triggerDailyEnglishGeneration(this.io);
-        }, 3000);
-        return;
+        const { triggerDailyEnglishGeneration, getTodayStartInTimezone } = require("./scheduler");
+        const todayStart = getTodayStartInTimezone ? getTodayStartInTimezone() : new Date(new Date().setHours(0, 0, 0, 0));
+        const existingEnglishToday = await Video.findOne({
+          isAutomated: true,
+          videoType: "trending_news",
+          createdAt: { $gte: todayStart }
+        });
+        if (!existingEnglishToday) {
+          console.log(`[VideoQueue] 🎯 Telugu job finished (${latestDoc.status}). Triggering daily English news generation next...`);
+          this.logsBuffer += `\n[SYSTEM] Triggering daily English video + 3 shorts generation pipeline...`;
+          latestDoc.logs = this.logsBuffer;
+          await latestDoc.save();
+          this.broadcastUpdate(latestDoc);
+
+          setTimeout(async () => {
+            await triggerDailyEnglishGeneration(this.io);
+          }, 3000);
+          return;
+        } else {
+          console.log(`[VideoQueue] ℹ️ Daily automated English video already exists for today (${existingEnglishToday._id}). Skipping duplicate trigger.`);
+        }
       } catch (err) {
         console.error("[VideoQueue] Error triggering English news generation:", err);
       }
