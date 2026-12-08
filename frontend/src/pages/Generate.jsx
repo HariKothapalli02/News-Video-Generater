@@ -59,7 +59,15 @@ export default function Generate() {
     if (videoType !== "specific_content" && !subject) return;
 
     clearError();
-    const isTelugu = language === "telugu" || videoType === "telugu_news";
+    const isTeluguType = videoType === "telugu_news" || videoType === "telugu_deep_dive";
+    const isTelugu = language === "telugu" || isTeluguType;
+    const resolvedVideoType =
+      videoType === "specific_content" || videoType === "telugu_deep_dive"
+        ? videoType
+        : isTelugu
+          ? "telugu_news"
+          : videoType;
+
     const success = await generateVideo({
       title,
       subject: videoType === "specific_content" ? "custom script" : (isTelugu ? "telugu news" : subject),
@@ -67,9 +75,10 @@ export default function Generate() {
       useMusic,
       useSubtitles: isTelugu ? false : useSubtitles,
       customPrompt: videoType === "specific_content" ? "" : customPrompt,
-      videoType: isTelugu ? "telugu_news" : videoType,
+      videoType: resolvedVideoType,
       customScript: videoType === "specific_content" ? customScript : "",
-      generateShorts,
+      generateShorts: videoType === "telugu_deep_dive" ? false : generateShorts,
+      factsCount: videoType === "telugu_deep_dive" ? 6 : 10,
       disableAutoUpload
     });
 
@@ -166,16 +175,24 @@ export default function Generate() {
               disabled={!!activeJob}
               value={videoType}
               onChange={(e) => {
-                setVideoType(e.target.value);
-                if (e.target.value === "telugu_news") {
+                const val = e.target.value;
+                setVideoType(val);
+                if (val === "telugu_news") {
                   setLanguage("telugu");
                   setSubject("telugu news");
                   setUseSubtitles(false);
+                  setGenerateShorts(true);
+                } else if (val === "telugu_deep_dive") {
+                  setLanguage("telugu");
+                  setSubject("telugu news");
+                  setUseSubtitles(false);
+                  setGenerateShorts(false);
                 }
               }}
               className="w-full px-3.5 py-2.5 bg-black border border-zinc-800 rounded-none text-xs text-white focus:outline-none focus:border-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer font-mono"
             >
-              <option value="telugu_news">Telugu Breaking News (NTV, TV9, Andhra Jyothy, V6 Velugu)</option>
+              <option value="telugu_news">Telugu Breaking News (Top 10 - NTV, TV9, Andhra Jyothy, V6)</option>
+              <option value="telugu_deep_dive">Telugu Deep-Dive Special (1 Heaviest Story, 4-5 Min)</option>
               <option value="trending_news">Trending News (India & World Viral Stories)</option>
               <option value="tech_news">Technology & AI News (Global & India Top Tech Feeds)</option>
               <option value="india_general_news">India General News (Politics, National Issues, Breaking, Courts)</option>
