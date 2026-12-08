@@ -547,24 +547,52 @@ SOURCE CONTEXT:
     return raw_script.strip()
 
 
+def _parse_scene_plan_json(raw_response):
+    """Resiliently parses Gemini scene plan JSON even with unescaped control characters or truncation."""
+    cleaned = clean_json_response(raw_response)
+    for attempt in range(3):
+        try:
+            candidate = cleaned
+            if attempt == 1:
+                # Replace raw control characters (newlines/tabs inside strings) with spaces
+                candidate = re.sub(r"[\x00-\x1f\x7f]+", " ", cleaned)
+            elif attempt == 2:
+                # Extract individual JSON scene objects if outer wrapper was truncated
+                objs = re.findall(r"\{[^{}]*\"search_query\"[^{}]*\}", re.sub(r"[\x00-\x1f\x7f]+", " ", cleaned))
+                parsed_objs = []
+                for obj_str in objs:
+                    try:
+                        parsed_objs.append(json.loads(obj_str, strict=False))
+                    except Exception:
+                        pass
+                if parsed_objs:
+                    return {"video_context": "breaking news broadcast", "scenes": parsed_objs}
+                continue
+            return json.loads(candidate, strict=False)
+        except Exception as e:
+            if attempt == 2:
+                print(f"[LOG] Failed to parse JSON scene plan after 3 attempts ({e}).")
+    return None
+
+
 def generate_scene_plan(script, max_scenes=30):
     prompt = f"""
 You are a professional faceless YouTube news video editor.
 Analyze this script (which may be in Telugu, Hindi, or English with Fact 1 through Fact 10) and create a context-accurate cinematic background video plan.
 
-Return ONLY a valid JSON object.
+Return ONLY a valid single-line JSON object.
 
 The JSON object must have exactly two keys:
 1. "video_context": A short summary (1 sentence, 5-10 words in English) of the overarching theme of the entire video.
-2. "scenes": An array of scene objects (2 to 3 visual scenes per Fact, strictly ordered from Fact 1 to Fact 10).
+2. "scenes": An array of scene objects (2 to 4 visual scenes per Fact, strictly ordered from Fact 1 to the last Fact).
 
 Each scene object in the "scenes" array must contain:
-- fact_index: integer (1 to 10) indicating which Fact/Story this scene visually illustrates (use 1 for intro/Fact 1, 10 for Fact 10/outro)
-- scene_text: short script portion in its original language
-- keyword: one important English or transliterated keyword representing the core subject
+- fact_index: integer (1 to 10) indicating which Fact/Story this scene visually illustrates
+- scene_text: 3-5 words only (NO newlines)
+- keyword: one important English keyword representing the core subject
 - search_query: best Pexels stock video query, 2 to 4 CONCRETE VISUAL WORDS STRICTLY IN ENGLISH (ASCII only, NEVER Telugu/Hindi script!)
 - fallback_query: broader 2-word English visual query if search_query has few results (e.g. "city traffic", "government building", "hospital doctor")
-- scene_context: a short description of the visual action in English (3 to 8 words)
+- scene_context: a short description of the visual action in English (3 to 6 words)
 - mood: cinematic / dramatic / tech / finance / emotional / news / documentary
 
 CRITICAL RULES FOR HIGH-RELEVANCE TELUGU/ENGLISH VISUALS:
@@ -575,10 +603,11 @@ CRITICAL RULES FOR HIGH-RELEVANCE TELUGU/ENGLISH VISUALS:
   * Police/Crime/Court -> "police car night siren", "courtroom gavel judge", "security camera"
   * Economy/Gold/Fuel/Bank/Stock -> "gold bullion bars", "stock market screen", "gas station fuel", "indian currency money"
   * Tech/AI/Cyber/Space -> "computer server room", "microchip circuit board", "rocket launch space"
-  * Health/Hospital/Medicine -> "hospital doctor medical", "laboratory test tubes"
+  * Health/Hospital/Virus/Medicine -> "hospital doctor medical", "laboratory test tubes", "medical clinic mask"
   * Education/Students/Exams -> "university students classroom", "writing exam paper"
   * Sports/Cricket -> "cricket stadium match", "sports crowd cheering"
 - NEVER put words like "telugu", "news", "breaking", "fact", or non-English characters inside search_query!
+- NEVER include raw newlines inside any JSON string value!
 - Maximum {max_scenes} scenes.
 - Return JSON only. No markdown. No explanation.
 
@@ -586,14 +615,42 @@ SCRIPT:
 {script}
 """
 
-    raw_response = execute_gemini_with_retry(prompt)
-    cleaned = clean_json_response(raw_response)
-    
-    try:
-        data = json.loads(cleaned)
-    except Exception as e:
-        print("[LOG] Failed to parse JSON scene plan, falling back to local text processing:", e)
-        data = {"video_context": "breaking news broadcast", "scenes": []}
+    data = None
+    for retry in range(2):
+        raw_response = execute_gemini_with_retry(prompt)
+        parsed = _parse_scene_plan_json(raw_response)
+        if parsed and parsed.get("scenes"):
+            data = parsed
+            break
+        print(f"[LOG] Scene plan parse retry {retry + 1}/2...")
+
+    if not data or not data.get("scenes"):
+        print("[LOG] Falling back to local fact-based scene plan builder...")
+        fact_nums = [int(m) for m in re.findall(r"(?:Fact|FACT|Story|వార్త)\s+(\d+)", script)]
+        if not fact_nums:
+            fact_nums = [1, 2, 3, 4, 5, 6]
+        fallback_queries = [
+            ("breaking news broadcast studio", "news studio"),
+            ("city street traffic aerial", "city traffic"),
+            ("government building architecture", "government building"),
+            ("journalists press conference", "press conference"),
+            ("people walking city street", "city crowd"),
+            ("newspaper headlines desk", "news desk"),
+        ]
+        built_scenes = []
+        for f_num in fact_nums:
+            for k in range(3):
+                q, fb = fallback_queries[(f_num + k) % len(fallback_queries)]
+                built_scenes.append({
+                    "fact_index": f_num,
+                    "scene_text": f"Fact {f_num}",
+                    "keyword": "news",
+                    "search_query": q,
+                    "fallback_query": fb,
+                    "scene_context": q,
+                    "mood": "news"
+                })
+        data = {"video_context": "breaking news broadcast", "scenes": built_scenes[:max_scenes]}
 
     scenes = data.get("scenes", [])
     video_context = data.get("video_context", "cinematic news compilation")
@@ -618,7 +675,7 @@ SCRIPT:
 
         final_scenes.append({
             "fact_index": f_idx,
-            "scene_text": str(scene.get("scene_text", "")),
+            "scene_text": str(scene.get("scene_text", "")).replace("\n", " ").strip(),
             "keyword": re.sub(r"[^a-zA-Z0-9\u0900-\u097F\u0C00-\u0C7F]", "", str(scene.get("keyword", ""))).lower().strip(),
             "search_query": ascii_q.lower(),
             "fallback_query": ascii_fb.lower() if ascii_fb else "",
